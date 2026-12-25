@@ -82,6 +82,20 @@ export async function getAuthenticatedUser(
   }
 }
 
+/**
+ * Fast session verification for middleware via Supabase getClaims().
+ * Validates asymmetric JWTs locally (cached JWKS) without a blocking Auth server
+ * round trip, and automatically falls back to getUser() on legacy HS256 tokens.
+ */
+export async function hasVerifiedSession(context: RequestSupabaseContext): Promise<boolean> {
+  try {
+    const { data, error } = await context.supabase.auth.getClaims();
+    return Boolean(!error && data?.claims);
+  } catch {
+    return false;
+  }
+}
+
 const SUPABASE_AUTH_COOKIE_PATTERN = /^sb-.+-auth-token(?:\.\d+|-code-verifier)?$/;
 
 /** Clears every Supabase auth cookie present on the request (sign-out safety net). */

@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { createRequestSupabaseClient, getAuthenticatedUser } from "@/lib/supabase/server";
+import { createRequestSupabaseClient, hasVerifiedSession } from "@/lib/supabase/server";
 
 /**
  * Refreshes the Supabase auth session on every /dashboard request and
@@ -16,10 +16,10 @@ export async function middleware(request: NextRequest) {
     return NextResponse.redirect(url);
   }
 
-  // Do not run code between createServerClient and getUser() — it refreshes tokens.
-  const { user } = await getAuthenticatedUser(context);
+  // Do not run code between createServerClient and getClaims() — it refreshes tokens.
+  const authenticated = await hasVerifiedSession(context);
 
-  if (!user && pathname.startsWith("/dashboard")) {
+  if (!authenticated && pathname.startsWith("/dashboard")) {
     const url = request.nextUrl.clone();
     url.pathname = "/";
     url.search = "?auth=required";

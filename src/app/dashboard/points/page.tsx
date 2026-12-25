@@ -33,16 +33,48 @@ import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import type { AdjustPointsResult, ViewerPoints, ViewerPointsStats } from "@/lib/types";
 import { cn, formatClock } from "@/lib/utils";
 
+const loadAdjustPointsModal = () => import("@/components/dashboard/AdjustPointsModal");
 const AdjustPointsModal = dynamic(
-  () => import("@/components/dashboard/AdjustPointsModal").then((mod) => mod.AdjustPointsModal),
+  () => loadAdjustPointsModal().then((mod) => mod.AdjustPointsModal),
   { ssr: false },
 );
+
+function prefetchAdjustPointsModal(): void {
+  void loadAdjustPointsModal().catch(() => {
+    /* ignore preload error; click will retry */
+  });
+}
 
 const PAGE_SIZE = 25;
 const LEADERBOARD_SIZE = 10;
 const SEARCH_DEBOUNCE_MS = 300;
 /** Coalesce bursts of pointsVersion bumps (chat earning/spending) into one refresh. */
 const POINTS_REFRESH_DEBOUNCE_MS = 500;
+const POINTS_PAGE_CACHE_LIMIT = 12;
+
+interface PointsSummaryCacheEntry {
+  stats: ViewerPointsStats | null;
+  statsFallback: boolean;
+  fallbackViewerCount: number | null;
+  topViewers: ViewerPoints[];
+}
+
+// Stale-while-revalidate caches so switching back to Viewer Points renders instantaneously.
+const pointsPageCache = new Map<string, PointsListData>();
+const pointsSummaryCache = new Map<string, PointsSummaryCacheEntry>();
+
+function pointsPageCacheKey(userId: string, page: number, sanitizedTerm: string): string {
+  return `${userId}\u0000${page}\u0000${sanitizedTerm}`;
+}
+
+function writePointsPageCache(key: string, entry: PointsListData): void {
+  pointsPageCache.delete(key);
+  pointsPageCache.set(key, entry);
+  if (pointsPageCache.size > POINTS_PAGE_CACHE_LIMIT) {
+    const oldest = pointsPageCache.keys().next().value;
+    if (oldest !== undefined) pointsPageCache.delete(oldest);
+  }
+}
 
 interface PointsListData {
   rows: ViewerPoints[];
@@ -73,14 +105,20 @@ export default function PointsPage() {
   const { profile, pointsVersion, adjustViewerPoints } = useDashboard();
   const userId = profile?.id ?? null;
 
-  const [data, setData] = useState<PointsListData>({ rows: [], totalCount: 0, page: 0, query: "" });
-  const [stats, setStats] = useState<ViewerPointsStats | null>(null);
-  const [summaryLoaded, setSummaryLoaded] = useState(false);
-  const [statsFallback, setStatsFallback] = useState(false);
-  const [fallbackViewerCount, setFallbackViewerCount] = useState<number | null>(null);
-  const [topViewers, setTopViewers] = useState<ViewerPoints[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [hasLoaded, setHasLoaded] = useState(false);
+  const initialPageData = userId ? pointsPageCache.get(pointsPageCacheKey(userId, 0, "")) : undefined;
+  const initialSummary = userId ? pointsSummaryCache.get(userId) : undefined;
+  const [data, setData] = useState<PointsListData>(
+    () => initialPageData ?? { rows: [], totalCount: 0, page: 0, query: "" },
+  );
+  const [stats, setStats] = useState<ViewerPointsStats | null>(() => initialSummary?.stats ?? null);
+  const [summaryLoaded, setSummaryLoaded] = useState(() => Boolean(initialSummary));
+  const [statsFallback, setStatsFallback] = useState(() => initialSummary?.statsFallback ?? false);
+  const [fallbackViewerCount, setFallbackViewerCount] = useState<number | null>(
+    () => initialSummary?.fallbackViewerCount ?? null,
+  );
+  const [topViewers, setTopViewers] = useState<ViewerPoints[]>(() => initialSummary?.topViewers ?? []);
+  const [loading, setLoading] = useState(() => Boolean(userId) && !initialPageData);
+  const [hasLoaded, setHasLoaded] = useState(() => Boolean(initialPageData));
   const [error, setError] = useState<string | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
 
@@ -134,7 +172,14 @@ export default function PointsPage() {
     const controller = new AbortController();
     const { signal } = controller;
     const pageIndex = page;
-    const filter = viewerSearchOrFilter(sanitizeSearch(appliedQuery));
+    const sanitizedTerm = sanitizeSearch(appliedQuery);
+    const cacheKey = pointsPageCacheKey(userId, pageIndex, sanitizedTerm);
+    const cachedPage = pointsPageCache.get(cacheKey);
+    const filter = viewerSearchOrFilter(sanitizedTerm);
+    if (cachedPage) {
+      setData(cachedPage);
+      setHasLoaded(true);
+    }
     setLoading(true);
     setError(null);
 
@@ -155,8 +200,10 @@ export default function PointsPage() {
 
         const pageRows = (pageRes.data ?? []) as ViewerPoints[];
         const totalCount = pageRes.count ?? pageRows.length;
+        const nextData: PointsListData = { rows: pageRows, totalCount, page: pageIndex, query: appliedQuery.trim() };
 
-        setData({ rows: pageRows, totalCount, page: pageIndex, query: appliedQuery.trim() });
+        writePointsPageCache(cacheKey, nextData);
+        setData(nextData);
         setHasLoaded(true);
         setLoading(false);
       } catch (err) {
@@ -224,15 +271,24 @@ export default function PointsPage() {
           if (signal.aborted || seq !== summaryRequestSeq.current) return;
         }
 
+        let nextTopViewers = pointsSummaryCache.get(userId)?.topViewers ?? [];
         if (boardRes.error) {
           console.warn("[ApexBuddy] viewer leaderboard failed:", boardRes.error.message);
         } else {
-          setTopViewers((boardRes.data ?? []) as ViewerPoints[]);
+          nextTopViewers = (boardRes.data ?? []) as ViewerPoints[];
+          setTopViewers(nextTopViewers);
         }
 
+        const nextFallbackViewerCount = fallback ? nextFallbackCount : null;
+        pointsSummaryCache.set(userId, {
+          stats: nextStats,
+          statsFallback: fallback,
+          fallbackViewerCount: nextFallbackViewerCount,
+          topViewers: nextTopViewers,
+        });
         setStats(nextStats);
         setStatsFallback(fallback);
-        setFallbackViewerCount(fallback ? nextFallbackCount : null);
+        setFallbackViewerCount(nextFallbackViewerCount);
         setSummaryLoaded(true);
       } catch (err) {
         if (signal.aborted || seq !== summaryRequestSeq.current) return;
@@ -365,6 +421,8 @@ export default function PointsPage() {
           <button
             type="button"
             onClick={() => openAdjust(null, "add")}
+            onPointerEnter={prefetchAdjustPointsModal}
+            onFocus={prefetchAdjustPointsModal}
             disabled={!userId}
             className="inline-flex h-11 items-center gap-2 rounded-xl bg-volt px-5 text-sm font-bold text-obsidian shadow-[0_12px_30px_-12px_rgba(255,176,0,0.8)] transition hover:bg-volt-soft active:translate-y-px disabled:opacity-50"
           >
@@ -449,7 +507,7 @@ export default function PointsPage() {
       )}
 
       {initialLoading ? (
-        <PointsSkeleton />
+        <PointsLoader />
       ) : error && !hasRows ? (
         <section className="panel px-6 py-16 text-center">
           <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-crimson/30 bg-crimson/10 text-crimson">
@@ -602,6 +660,8 @@ export default function PointsPage() {
                 <button
                   type="button"
                   onClick={() => openAdjust(null, "add")}
+                  onPointerEnter={prefetchAdjustPointsModal}
+                  onFocus={prefetchAdjustPointsModal}
                   className="mt-6 inline-flex h-11 items-center gap-2 rounded-xl bg-volt px-5 text-sm font-bold text-obsidian transition hover:bg-volt-soft"
                 >
                   <Plus className="h-4 w-4" strokeWidth={2.6} />
@@ -736,6 +796,8 @@ export default function PointsPage() {
                                 <button
                                   type="button"
                                   onClick={() => openAdjust(row, "add")}
+                                  onPointerEnter={prefetchAdjustPointsModal}
+                                  onFocus={prefetchAdjustPointsModal}
                                   title={`Add points to ${row.display_name}`}
                                   aria-label={`Add points to ${row.display_name}`}
                                   className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-line-strong bg-raised text-mint transition hover:border-mint/60 hover:bg-mint/10"
@@ -745,6 +807,8 @@ export default function PointsPage() {
                                 <button
                                   type="button"
                                   onClick={() => openAdjust(row, "deduct")}
+                                  onPointerEnter={prefetchAdjustPointsModal}
+                                  onFocus={prefetchAdjustPointsModal}
                                   title={`Deduct points from ${row.display_name}`}
                                   aria-label={`Deduct points from ${row.display_name}`}
                                   className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-line-strong bg-raised text-crimson transition hover:border-crimson/60 hover:bg-crimson/10"
@@ -949,42 +1013,17 @@ function InfoTile({
   );
 }
 
-function PointsSkeleton() {
+function PointsLoader() {
   return (
-    <div className="space-y-6" aria-hidden="true">
-      <section className="panel overflow-hidden">
-        <div className="border-b border-line px-5 py-4">
-          <div className="h-4 w-32 animate-pulse rounded-full bg-raised" />
-          <div className="mt-2 h-3 w-64 animate-pulse rounded-full bg-raised/70" />
-        </div>
-        <div className="divide-y divide-line/60">
-          {Array.from({ length: 4 }).map((_, index) => (
-            <div key={index} className="flex items-center gap-3 px-5 py-3.5">
-              <div className="h-7 w-7 animate-pulse rounded-lg bg-raised" />
-              <div className="flex-1">
-                <div className="h-3.5 w-36 animate-pulse rounded-full bg-raised" />
-                <div className="mt-2 h-1.5 w-full animate-pulse rounded-full bg-raised/60" />
-              </div>
-              <div className="h-4 w-16 animate-pulse rounded-full bg-raised/80" />
-            </div>
-          ))}
-        </div>
-      </section>
-      <section className="panel overflow-hidden">
-        <div className="border-b border-line px-5 py-4">
-          <div className="h-4 w-36 animate-pulse rounded-full bg-raised" />
-          <div className="mt-2 h-3 w-72 animate-pulse rounded-full bg-raised/70" />
-        </div>
-        <div className="divide-y divide-line/60">
-          {Array.from({ length: 5 }).map((_, index) => (
-            <div key={index} className="flex items-center gap-4 px-5 py-4">
-              <div className="h-8 w-8 animate-pulse rounded-full bg-raised" />
-              <div className="h-3.5 w-40 animate-pulse rounded-full bg-raised" />
-              <div className="ml-auto h-4 w-16 animate-pulse rounded-full bg-raised/80" />
-            </div>
-          ))}
-        </div>
-      </section>
-    </div>
+    <section
+      className="panel flex min-h-[240px] items-center justify-center gap-2.5 px-6 py-12 text-xs text-muted"
+      role="status"
+    >
+      <span
+        className="h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-line-strong border-t-volt"
+        aria-hidden="true"
+      />
+      <span className="font-mono text-[11px] uppercase tracking-[0.14em]">Loading viewer points…</span>
+    </section>
   );
 }

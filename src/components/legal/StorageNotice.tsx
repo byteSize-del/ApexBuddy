@@ -41,7 +41,7 @@ export function StorageNotice() {
     <div
       role="region"
       aria-label="Cookie and storage notice"
-      className="animate-fade-up fixed bottom-20 right-3 z-[70] w-[min(364px,calc(100vw-1.5rem))] rounded-2xl border border-line-strong bg-[#101216]/95 p-4 shadow-[0_24px_60px_-18px_rgba(0,0,0,0.95),0_0_40px_-18px_rgba(255,176,0,0.45)] backdrop-blur-md lg:bottom-5 lg:right-5"
+      className="animate-fade-up fixed bottom-20 right-3 z-[70] w-[min(364px,calc(100vw-1.5rem))] rounded-2xl border border-line-strong bg-[#101216]/98 p-4 shadow-[0_24px_60px_-18px_rgba(0,0,0,0.95),0_0_40px_-18px_rgba(255,176,0,0.45)] lg:bottom-5 lg:right-5"
     >
       <div className="flex items-start gap-3">
         <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-volt/30 bg-volt/10 text-volt">

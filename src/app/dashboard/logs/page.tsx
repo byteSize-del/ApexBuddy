@@ -20,6 +20,35 @@ import type { TriggerLog, TriggerSource, TriggerStatus } from "@/lib/types";
 import { cn, formatClock } from "@/lib/utils";
 
 const PAGE_SIZE = 25;
+const LOGS_CACHE_LIMIT = 12;
+
+interface LogsCacheEntry {
+  rows: TriggerLog[];
+  total: number;
+}
+
+// Stale-while-revalidate cache so switching back to Activity Log renders instantaneously.
+const logsCache = new Map<string, LogsCacheEntry>();
+
+function logsCacheKey(userId: string, filters: LogFilters): string {
+  return `${userId}\u0000${filters.status}\u0000${filters.source}\u0000${filters.search}`;
+}
+
+function writeLogsCache(key: string, entry: LogsCacheEntry): void {
+  logsCache.delete(key);
+  logsCache.set(key, entry);
+  if (logsCache.size > LOGS_CACHE_LIMIT) {
+    const oldest = logsCache.keys().next().value;
+    if (oldest !== undefined) logsCache.delete(oldest);
+  }
+}
+
+function clearUserLogsCache(userId: string): void {
+  const prefix = `${userId}\u0000`;
+  for (const key of Array.from(logsCache.keys())) {
+    if (key.startsWith(prefix)) logsCache.delete(key);
+  }
+}
 
 type StatusFilter = "all" | TriggerStatus;
 type SourceFilter = "all" | TriggerSource;
@@ -47,9 +76,13 @@ export default function LogsPage() {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>("all");
 
-  const [rows, setRows] = useState<TriggerLog[]>([]);
-  const [total, setTotal] = useState(0);
-  const [loading, setLoading] = useState(true);
+  const initialEntry = userId
+    ? logsCache.get(logsCacheKey(userId, { search: "", status: "all", source: "all" }))
+    : undefined;
+  const [rows, setRows] = useState<TriggerLog[]>(() => initialEntry?.rows ?? []);
+  const [total, setTotal] = useState(() => initialEntry?.total ?? 0);
+  const [loading, setLoading] = useState(() => Boolean(userId) && !initialEntry);
+  const [refreshing, setRefreshing] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
@@ -122,30 +155,45 @@ export default function LogsPage() {
     }
     const seq = ++requestSeq.current;
     const controller = new AbortController();
+    const cacheKey = logsCacheKey(userId, filters);
+    const cached = logsCache.get(cacheKey);
     loadMoreController.current?.abort();
     loadMoreController.current = null;
-    setLoading(true);
+    if (cached) {
+      setRows(cached.rows);
+      setTotal(cached.total);
+      setLoading(false);
+      setRefreshing(true);
+    } else {
+      setLoading(true);
+      setRefreshing(false);
+    }
     setError(null);
     setLoadingMore(false);
 
     fetchPage(0, controller.signal)
       .then(({ rows: nextRows, total: nextTotal }) => {
         if (controller.signal.aborted || seq !== requestSeq.current) return;
+        writeLogsCache(cacheKey, { rows: nextRows, total: nextTotal });
         setRows(nextRows);
         setTotal(nextTotal);
         setLoading(false);
+        setRefreshing(false);
       })
       .catch((err: unknown) => {
         if (controller.signal.aborted || seq !== requestSeq.current) return;
         console.error("[ApexBuddy] logs load failed:", err);
-        setRows([]);
-        setTotal(0);
+        if (!cached) {
+          setRows([]);
+          setTotal(0);
+        }
         setError(errorMessage(err));
         setLoading(false);
+        setRefreshing(false);
       });
 
     return () => controller.abort();
-  }, [fetchPage, logsVersion, reloadTick, userId]);
+  }, [fetchPage, logsVersion, reloadTick, userId, filters]);
 
   async function loadMore() {
     if (loading || loadingMore || rows.length >= total) return;
@@ -190,9 +238,11 @@ export default function LogsPage() {
       requestSeq.current += 1; // invalidate any in-flight page fetch
       loadMoreController.current?.abort();
       loadMoreController.current = null;
+      clearUserLogsCache(userId);
       setRows([]);
       setTotal(0);
       setLoading(false);
+      setRefreshing(false);
       setLoadingMore(false);
       setClearOpen(false);
     } catch (err) {
@@ -319,7 +369,7 @@ export default function LogsPage() {
                 title="Refresh log"
                 className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-obsidian/60 px-2.5 py-1 text-[11px] font-semibold text-muted transition hover:border-line-strong hover:text-ink disabled:opacity-50"
               >
-                <RefreshCw className={cn("h-3 w-3", loading && "animate-spin")} />
+                <RefreshCw className={cn("h-3 w-3", (loading || refreshing) && "animate-spin")} />
                 Refresh
               </button>
             </div>
@@ -342,7 +392,7 @@ export default function LogsPage() {
 
         {/* Body */}
         {loading ? (
-          <TableSkeleton />
+          <LogsLoader />
         ) : error && rows.length === 0 ? (
           <div className="px-6 py-16 text-center">
             <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-crimson/30 bg-crimson/10 text-crimson">
@@ -611,18 +661,14 @@ function StatusPill({ status }: { status: TriggerStatus }) {
   );
 }
 
-function TableSkeleton() {
+function LogsLoader() {
   return (
-    <div className="divide-y divide-line/60" aria-hidden="true">
-      {Array.from({ length: 6 }).map((_, index) => (
-        <div key={index} className="flex items-center gap-4 px-5 py-4">
-          <div className="h-3.5 w-24 animate-pulse rounded-full bg-raised" />
-          <div className="h-3.5 w-28 animate-pulse rounded-full bg-raised/80" />
-          <div className="ml-auto h-5 w-16 animate-pulse rounded-full bg-raised/70" />
-          <div className="hidden h-5 w-20 animate-pulse rounded-full bg-raised/70 sm:block" />
-          <div className="h-3.5 w-24 animate-pulse rounded-full bg-raised/60" />
-        </div>
-      ))}
+    <div className="flex min-h-[220px] items-center justify-center gap-2.5 px-5 py-12 text-xs text-muted" role="status">
+      <span
+        className="h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-line-strong border-t-volt"
+        aria-hidden="true"
+      />
+      <span className="font-mono text-[11px] uppercase tracking-[0.14em]">Loading activity log…</span>
     </div>
   );
 }

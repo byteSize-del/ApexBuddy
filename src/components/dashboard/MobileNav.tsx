@@ -10,7 +10,7 @@ export function MobileNav() {
   const pathname = usePathname();
   return (
     <nav
-      className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-[#0e1013]/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl lg:hidden"
+      className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-[#0e1013]/98 pb-[env(safe-area-inset-bottom)] lg:hidden"
       aria-label="Dashboard sections"
     >
       <ul className="mx-auto grid max-w-xl grid-cols-6">
@@ -21,6 +21,7 @@ export function MobileNav() {
             <li key={item.href}>
               <Link
                 href={item.href}
+                prefetch={true}
                 aria-current={active ? "page" : undefined}
                 className={cn(
                   "relative flex flex-col items-center gap-1 px-0.5 pb-2.5 pt-3 text-[9px] font-medium transition min-[420px]:text-[10px]",

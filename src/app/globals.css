@@ -367,7 +367,7 @@ body {
   }
 }
 .dashboard-route-fade {
-  animation: route-fade 0.22s ease-out both;
+  animation: route-fade 0.12s ease-out both;
 }
 
 @keyframes feed-in {

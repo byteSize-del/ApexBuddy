@@ -127,6 +127,7 @@ Apex-Buddy/
    │  ├─ overlay/page.tsx          # /overlay?key=… (transparent OBS Browser Source)
    │  └─ dashboard/
    │     ├─ layout.tsx             # DashboardProvider + shell (reads the sidebar preference cookie server-side)
+   │     ├─ loading.tsx            # Lightweight route loading boundary (enables dynamic prefetching)
    │     ├─ template.tsx           # CSS-only opacity fade-in on route change (disabled with reduced motion)
    │     ├─ page.tsx               # Overview / Live Deck (listener + soundboard)
    │     ├─ commands/page.tsx      # Command Manager (CRUD + upload/URL modal, redeem cost, cooldown & viewer cooldown)

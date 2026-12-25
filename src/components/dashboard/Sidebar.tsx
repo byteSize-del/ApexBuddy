@@ -110,6 +110,7 @@ export function Sidebar({ hidden = false }: { hidden?: boolean }) {
             <CopyButton text={overlayUrl} label="Copy URL" copiedLabel="Copied!" size="sm" className="flex-1" />
             <Link
               href="/dashboard/overlay"
+              prefetch={true}
               title="Open OBS Overlay Setup"
               className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line bg-surface text-muted transition hover:border-line-strong hover:text-volt"
             >
@@ -162,6 +163,7 @@ function SidebarLink({ item, active }: { item: NavItem; active: boolean }) {
     <li>
       <Link
         href={item.href}
+        prefetch={true}
         aria-current={active ? "page" : undefined}
         className={cn(
           "group relative flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition",

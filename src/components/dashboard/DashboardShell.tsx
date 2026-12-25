@@ -92,29 +92,15 @@ export function DashboardShell({
   );
 }
 
-/** Page-shaped placeholder shown inside the real shell while the studio boots. */
+/** Lightweight boot indicator shown inside the real shell while the studio syncs. */
 function DashboardBootSkeleton() {
   return (
-    <div className="space-y-6" role="status" aria-live="polite">
+    <div className="flex min-h-[380px] items-center justify-center" role="status" aria-live="polite">
       <span className="sr-only">Powering up your deck — syncing profile, commands and overlay key.</span>
-      <div className="space-y-3" aria-hidden="true">
-        <div className="h-8 w-60 max-w-[70%] animate-pulse rounded-lg bg-raised" />
-        <div className="h-4 w-full max-w-xl animate-pulse rounded bg-raised/70" />
-        <div className="h-4 w-2/3 max-w-md animate-pulse rounded bg-raised/70" />
+      <div className="flex items-center gap-2.5 text-muted" aria-hidden="true">
+        <span className="h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-line-strong border-t-volt" />
+        <span className="font-mono text-[11px] uppercase tracking-[0.16em]">Loading studio…</span>
       </div>
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4" aria-hidden="true">
-        {[0, 1, 2, 3].map((slot) => (
-          <div key={slot} className="panel h-[92px] animate-pulse" />
-        ))}
-      </div>
-      <div className="panel h-[288px] animate-pulse" aria-hidden="true" />
-      <p
-        className="flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.18em] text-muted"
-        aria-hidden="true"
-      >
-        <span className="h-1.5 w-1.5 animate-soft-pulse rounded-full bg-volt" />
-        Powering up your deck…
-      </p>
     </div>
   );
 }

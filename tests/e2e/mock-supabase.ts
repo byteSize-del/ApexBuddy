@@ -13,7 +13,15 @@ export const MOCK_SUPABASE_URL = `http://127.0.0.1:${MOCK_SUPABASE_PORT}`;
 export const MOCK_SUPABASE_ANON_KEY = "test-anon-key";
 
 export const MOCK_USER_ID = "11111111-1111-4111-8111-111111111111";
-export const MOCK_ACCESS_TOKEN = "mock-access-token";
+// Well-formed HS256 test JWT so supabase.auth.getClaims() validates shape and falls
+// back to /auth/v1/user on the mock server (never used outside local E2E tests).
+const b64u = (obj: object) => Buffer.from(JSON.stringify(obj), "utf8").toString("base64url");
+export const MOCK_ACCESS_TOKEN = `${b64u({ alg: "HS256", typ: "JWT" })}.${b64u({
+  sub: MOCK_USER_ID,
+  role: "authenticated",
+  aud: "authenticated",
+  exp: 4_102_444_800,
+})}.mock-sig`;
 export const MOCK_REFRESH_TOKEN = "mock-refresh-token";
 
 export const MOCK_USER = {

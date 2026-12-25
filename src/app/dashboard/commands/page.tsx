@@ -21,10 +21,16 @@ import { formatPoints } from "@/lib/points";
 import type { Command } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-const CommandModal = dynamic(
-  () => import("@/components/dashboard/CommandModal").then((mod) => mod.CommandModal),
-  { ssr: false },
-);
+const loadCommandModal = () => import("@/components/dashboard/CommandModal");
+const CommandModal = dynamic(() => loadCommandModal().then((mod) => mod.CommandModal), {
+  ssr: false,
+});
+
+function prefetchCommandModal(): void {
+  void loadCommandModal().catch(() => {
+    /* ignore preload error; click will retry */
+  });
+}
 
 function audioSourceLabel(url: string): string {
   if (url.includes("/storage/v1/object/public/sounds/")) return "Uploaded file";
@@ -153,6 +159,8 @@ export default function CommandsPage() {
         <button
           type="button"
           onClick={openCreate}
+          onPointerEnter={prefetchCommandModal}
+          onFocus={prefetchCommandModal}
           disabled={!profile}
           className="inline-flex h-11 items-center gap-2 rounded-xl bg-volt px-5 text-sm font-bold text-obsidian shadow-[0_12px_30px_-12px_rgba(255,176,0,0.8)] transition hover:bg-volt-soft active:translate-y-px disabled:opacity-50"
         >
@@ -229,6 +237,8 @@ export default function CommandsPage() {
             <button
               type="button"
               onClick={openCreate}
+              onPointerEnter={prefetchCommandModal}
+              onFocus={prefetchCommandModal}
               disabled={!profile}
               className="mt-6 inline-flex h-11 items-center gap-2 rounded-xl bg-volt px-5 text-sm font-bold text-obsidian transition hover:bg-volt-soft disabled:opacity-50"
             >
@@ -355,6 +365,8 @@ export default function CommandsPage() {
                     <button
                       type="button"
                       onClick={() => openEdit(command)}
+                      onPointerEnter={prefetchCommandModal}
+                      onFocus={prefetchCommandModal}
                       title={`Edit ${command.trigger}`}
                       aria-label={`Edit ${command.trigger}`}
                       className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line-strong bg-raised px-3 text-xs font-semibold text-ink transition hover:border-volt/60 hover:text-volt"

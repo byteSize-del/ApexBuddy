@@ -47,7 +47,7 @@ export function TopBar({
   }
 
   return (
-    <header className="sticky top-0 z-30 border-b border-line bg-obsidian/85 backdrop-blur-xl">
+    <header className="sticky top-0 z-30 border-b border-line bg-obsidian/95">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-3 px-4 py-3 sm:px-6 lg:px-8">
         {/* Channel identity + live state */}
         <div className="flex min-w-0 flex-1 items-center gap-3">
