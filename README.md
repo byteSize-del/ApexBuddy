@@ -104,6 +104,7 @@ Apex-Buddy/
    ├─ app/
    │  ├─ layout.tsx                # Fonts + metadata; html/body stay transparent for OBS
    │  ├─ globals.css               # Design tokens, faders, tactile pads, animations
+   │  ├─ icon.svg, favicon.ico     # App icon (matches LogoMark); multi-size ICO served at /favicon.ico
    │  ├─ page.tsx                  # Landing page ("Continue with Google", legal footer, storage notice)
    │  ├─ terms/page.tsx            # Terms of Service
    │  ├─ privacy/page.tsx          # Privacy Policy (Google Limited Use + YouTube API disclosures)

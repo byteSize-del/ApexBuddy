@@ -48,6 +48,28 @@ test.describe("Production endpoints and guard rails", () => {
     expect(readyText).not.toContain("http://");
   });
 
+  test("favicon and app icon are served and linked from the document head", async ({ request }) => {
+    const favicon = await request.get("/favicon.ico");
+    expect(favicon.status()).toBe(200);
+    expect(favicon.headers()["content-type"]).toContain("image/x-icon");
+    const ico = await favicon.body();
+    expect(ico.length).toBeGreaterThan(100);
+    expect(ico.readUInt16LE(0)).toBe(0); // reserved
+    expect(ico.readUInt16LE(2)).toBe(1); // type 1 = icon
+    expect(ico.readUInt16LE(4)).toBeGreaterThanOrEqual(1); // embedded sizes
+
+    const icon = await request.get("/icon.svg");
+    expect(icon.status()).toBe(200);
+    expect(icon.headers()["content-type"]).toContain("image/svg+xml");
+    expect(await icon.text()).toContain("<svg");
+
+    const home = await request.get("/");
+    const html = await home.text();
+    expect(html).toContain('rel="icon"');
+    expect(html).toContain("/favicon.ico");
+    expect(html).toContain("/icon.svg");
+  });
+
   test("anonymous visitors are redirected away from the dashboard", async ({ request }) => {
     const response = await request.get("/dashboard", { maxRedirects: 0 });
     expect(response.status()).toBeGreaterThanOrEqual(300);
