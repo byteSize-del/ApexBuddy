@@ -1,15 +1,41 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { AlertTriangle, RefreshCw } from "lucide-react";
 import { StorageNotice } from "@/components/legal/StorageNotice";
+import { SIDEBAR_HIDDEN_COOKIE } from "@/lib/constants";
+import { cn } from "@/lib/utils";
 import { MobileNav } from "./MobileNav";
 import { Sidebar } from "./Sidebar";
 import { TopBar } from "./TopBar";
 import { useDashboard } from "./DashboardProvider";
 
-export function DashboardShell({ children }: { children: ReactNode }) {
+const SIDEBAR_COOKIE_MAX_AGE_SEC = 60 * 60 * 24 * 365;
+
+function persistSidebarHidden(hidden: boolean): void {
+  try {
+    const secure = window.location.protocol === "https:" ? "; Secure" : "";
+    document.cookie = `${SIDEBAR_HIDDEN_COOKIE}=${hidden ? "1" : "0"}; Path=/; Max-Age=${SIDEBAR_COOKIE_MAX_AGE_SEC}; SameSite=Lax${secure}`;
+  } catch {
+    /* cookies blocked — the preference lasts for this tab only */
+  }
+}
+
+export function DashboardShell({
+  children,
+  initialSidebarHidden = false,
+}: {
+  children: ReactNode;
+  initialSidebarHidden?: boolean;
+}) {
   const { ready, fatalError, signOut } = useDashboard();
+  const [sidebarHidden, setSidebarHidden] = useState(initialSidebarHidden);
+
+  function toggleSidebar() {
+    const next = !sidebarHidden;
+    setSidebarHidden(next);
+    persistSidebarHidden(next);
+  }
 
   if (ready && fatalError) {
     return (
@@ -48,9 +74,14 @@ export function DashboardShell({ children }: { children: ReactNode }) {
   // being replaced by a differently shaped shell, which caused large CLS).
   return (
     <div className="studio-bg-subtle min-h-screen bg-obsidian text-ink">
-      <Sidebar />
-      <div className="flex min-h-screen min-w-0 flex-col lg:pl-[252px]">
-        <TopBar />
+      <Sidebar hidden={sidebarHidden} />
+      <div
+        className={cn(
+          "flex min-h-screen min-w-0 flex-col",
+          sidebarHidden ? "lg:pl-0" : "lg:pl-[252px]",
+        )}
+      >
+        <TopBar sidebarHidden={sidebarHidden} onToggleSidebar={toggleSidebar} />
         <main className="mx-auto w-full min-w-0 max-w-[1280px] flex-1 px-4 pb-28 pt-6 sm:px-6 lg:px-8 lg:pb-14">
           {ready ? children : <DashboardBootSkeleton />}
         </main>

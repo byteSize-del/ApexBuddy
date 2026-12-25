@@ -23,6 +23,9 @@ export const YT_COOKIE_MAX_AGE_SEC = YT_SESSION_TTL_MS / 1000;
 
 export const MUTE_STORAGE_KEY = "apexbuddy:muted";
 
+/** Remembers whether the desktop dashboard sidebar is hidden ("1") or visible ("0"). */
+export const SIDEBAR_HIDDEN_COOKIE = "ab_sidebar_hidden";
+
 export const DEFAULT_CATEGORIES = ["Hype", "Fails", "Memes", "Alerts", "Custom"] as const;
 
 export const CATEGORY_META: Record<

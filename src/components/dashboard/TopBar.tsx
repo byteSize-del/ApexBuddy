@@ -2,7 +2,7 @@
 
 import { useRef, useState } from "react";
 import Link from "next/link";
-import { RotateCw, Square, Volume2, VolumeX } from "lucide-react";
+import { PanelLeftClose, PanelLeftOpen, RotateCw, Square, Volume2, VolumeX } from "lucide-react";
 import { LogoMark } from "@/components/brand/Logo";
 import { Fader } from "@/components/ui/Fader";
 import { cn, formatCompactNumber } from "@/lib/utils";
@@ -19,7 +19,13 @@ function initialsOf(value: string): string {
   return `${words[0][0]}${words[1][0]}`.toUpperCase();
 }
 
-export function TopBar() {
+export function TopBar({
+  sidebarHidden,
+  onToggleSidebar,
+}: {
+  sidebarHidden: boolean;
+  onToggleSidebar: () => void;
+}) {
   const {
     profile,
     user,
@@ -56,6 +62,27 @@ export function TopBar() {
       <div className="flex flex-wrap items-center gap-x-4 gap-y-3 px-4 py-3 sm:px-6 lg:px-8">
         {/* Channel identity + live state */}
         <div className="flex min-w-0 flex-1 items-center gap-3">
+          <button
+            type="button"
+            onClick={onToggleSidebar}
+            aria-label={sidebarHidden ? "Show sidebar" : "Hide sidebar"}
+            aria-expanded={!sidebarHidden}
+            aria-controls="dashboard-sidebar"
+            title={sidebarHidden ? "Show sidebar" : "Hide sidebar"}
+            className={cn(
+              "hidden h-9 w-9 shrink-0 items-center justify-center rounded-xl border transition active:translate-y-px lg:inline-flex",
+              sidebarHidden
+                ? "border-volt/40 bg-volt/10 text-volt hover:bg-volt/20"
+                : "border-line bg-surface/80 text-muted hover:border-line-strong hover:bg-raised hover:text-ink",
+            )}
+          >
+            {sidebarHidden ? (
+              <PanelLeftOpen className="h-[18px] w-[18px]" />
+            ) : (
+              <PanelLeftClose className="h-[18px] w-[18px]" />
+            )}
+          </button>
+
           <Link href="/dashboard" className="shrink-0 lg:hidden" aria-label="ApexBuddy dashboard">
             <LogoMark size={32} />
           </Link>

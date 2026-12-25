@@ -47,9 +47,13 @@ test.describe("Responsive layout and layout stability", () => {
         if (viewport.width >= 1024) {
           await expect(sidebar).toBeVisible();
           await expect(mobileNav).toBeHidden();
+          const sidebarToggle = page.getByRole("button", { name: "Hide sidebar", exact: true });
+          await expect(sidebarToggle).toBeVisible();
+          await expect(sidebarToggle).toHaveAttribute("aria-expanded", "true");
         } else {
           await expect(sidebar).toBeHidden();
           await expect(mobileNav).toBeVisible();
+          await expect(page.getByRole("button", { name: /^(Hide|Show) sidebar$/ })).toBeHidden();
         }
 
         await page.goto("/dashboard/points");
@@ -78,6 +82,48 @@ test.describe("Responsive layout and layout stability", () => {
       });
     });
   }
+
+  test("desktop sidebar can be hidden, persisted and shown again", async ({ page, context }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await addMockSession(context);
+    await page.addInitScript(CLS_OBSERVER_SCRIPT);
+
+    await page.goto("/dashboard");
+    await expect(page.getByRole("heading", { name: "Live Deck" })).toBeVisible();
+
+    const sidebar = page.locator("#dashboard-sidebar");
+    const shell = page.locator("main").locator("xpath=..");
+    const hideButton = page.getByRole("button", { name: "Hide sidebar" });
+
+    await expect(sidebar).toBeVisible();
+    await expect(shell).toHaveCSS("padding-left", "252px");
+    await expect(hideButton).toBeVisible();
+    await expect(hideButton).toHaveAttribute("aria-expanded", "true");
+    await expect(hideButton).toHaveAttribute("aria-controls", "dashboard-sidebar");
+
+    await hideButton.click();
+    await expect(sidebar).toBeHidden();
+    await expect(shell).toHaveCSS("padding-left", "0px");
+    const showButton = page.getByRole("button", { name: "Show sidebar" });
+    await expect(showButton).toBeVisible();
+    await expect(showButton).toHaveAttribute("aria-expanded", "false");
+    expect(await hasNoHorizontalOverflow(page), "dashboard overflow with hidden sidebar").toBe(true);
+    expect((await context.cookies()).find((cookie) => cookie.name === "ab_sidebar_hidden")?.value).toBe("1");
+
+    // Reload: the server reads the preference cookie, so the sidebar starts
+    // hidden without an expand-then-collapse flash.
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "Live Deck" })).toBeVisible();
+    await expect(page.locator("#dashboard-sidebar")).toBeHidden();
+    await expect(page.locator("main").locator("xpath=..")).toHaveCSS("padding-left", "0px");
+    const reloadCls = await readLayoutShift(page);
+    expect(reloadCls, "reload CLS with remembered hidden sidebar").toBeLessThan(CLS_LIMIT);
+
+    await page.getByRole("button", { name: "Show sidebar" }).click();
+    await expect(page.locator("#dashboard-sidebar")).toBeVisible();
+    await expect(page.locator("main").locator("xpath=..")).toHaveCSS("padding-left", "252px");
+    expect((await context.cookies()).find((cookie) => cookie.name === "ab_sidebar_hidden")?.value).toBe("0");
+  });
 
   test("route fade is disabled when the user prefers reduced motion", async ({ page, context }) => {
     await addMockSession(context);

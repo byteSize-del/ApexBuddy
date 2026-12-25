@@ -41,7 +41,7 @@ export function isNavActive(pathname: string, item: NavItem): boolean {
   return pathname === item.href || pathname.startsWith(`${item.href}/`);
 }
 
-export function Sidebar() {
+export function Sidebar({ hidden = false }: { hidden?: boolean }) {
   const pathname = usePathname();
   const { profile, user, broadcastStatus, signOut } = useDashboard();
   const overlayUrl = useOverlayUrl(profile?.overlay_key);
@@ -68,7 +68,13 @@ export function Sidebar() {
         : "text-crimson";
 
   return (
-    <aside className="fixed inset-y-0 left-0 z-40 hidden w-[252px] flex-col border-r border-line bg-[#0e1013] lg:flex">
+    <aside
+      id="dashboard-sidebar"
+      className={cn(
+        "fixed inset-y-0 left-0 z-40 w-[252px] flex-col border-r border-line bg-[#0e1013]",
+        hidden ? "hidden" : "hidden lg:flex",
+      )}
+    >
       <div className="px-5 pb-4 pt-6">
         <Link href="/" className="inline-flex rounded-lg" aria-label="ApexBuddy home">
           <Logo />

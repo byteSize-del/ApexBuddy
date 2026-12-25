@@ -30,7 +30,7 @@ export default function CookiesPage() {
       current="/cookies"
       kicker="Cookie Policy"
       title="Cookie Policy"
-      summary="ApexBuddy works with a tiny, strictly necessary set of cookies and browser-storage keys: sign-in, a short-lived secure YouTube token cookie, and two preferences. There are no advertising or analytics cookies."
+      summary="ApexBuddy works with a tiny, strictly necessary set of cookies and browser-storage keys: sign-in, a short-lived secure YouTube token cookie, and a few interface preferences. There are no advertising or analytics cookies."
       toc={TOC}
     >
       <LegalSection id="overview" num="01" title="Overview">
@@ -41,7 +41,7 @@ export default function CookiesPage() {
         </p>
         <p>
           We only use <strong>strictly necessary</strong> storage: items required to sign you in and to remember
-          a couple of preferences. Because none of it is used for advertising, analytics or cross-site tracking,
+          a few interface preferences. Because none of it is used for advertising, analytics or cross-site tracking,
           there is no tracking to opt out of — the notice you see on first visit is informational.
         </p>
       </LegalSection>
@@ -115,6 +115,19 @@ export default function CookiesPage() {
                   the token was stored and whether it is still fresh.
                 </td>
                 <td>Same lifetime as <code>ab_yt_token</code>; deleted with it.</td>
+              </tr>
+              <tr>
+                <td>
+                  <code>ab_sidebar_hidden</code>
+                </td>
+                <td>ApexBuddy dashboard</td>
+                <td>
+                  Remembers whether you hid the desktop dashboard sidebar (<code>1</code>) or left it visible
+                  (<code>0</code>). A functional preference only; not HttpOnly and never used for tracking.
+                </td>
+                <td>
+                  Up to 1 year; updated whenever you toggle the sidebar; removed when you clear site data.
+                </td>
               </tr>
             </tbody>
           </table>
@@ -199,7 +212,7 @@ export default function CookiesPage() {
           <li>
             <strong>Clear or block in your browser:</strong> use your browser&rsquo;s settings for cookies and
             site data on this domain to view, delete or block them. Clearing site data signs you out and resets
-            your mute preference and the storage-notice dismissal.
+            your mute preference, sidebar visibility and the storage-notice dismissal.
           </li>
           <li>
             <strong>Sign out:</strong> signing out ends your Supabase session, removes the auth cookies and

@@ -118,7 +118,7 @@ Apex-Buddy/
    │  ├─ api/youtube/session/route.ts    # GET status / DELETE clears the YouTube token cookies
    │  ├─ overlay/page.tsx          # /overlay?key=… (transparent OBS Browser Source)
    │  └─ dashboard/
-   │     ├─ layout.tsx             # DashboardProvider + shell
+   │     ├─ layout.tsx             # DashboardProvider + shell (reads the sidebar preference cookie server-side)
    │     ├─ template.tsx           # CSS-only opacity fade-in on route change (disabled with reduced motion)
    │     ├─ page.tsx               # Overview / Live Deck (listener + soundboard)
    │     ├─ commands/page.tsx      # Command Manager (CRUD + upload/URL modal, redeem cost, cooldown & viewer cooldown)
@@ -133,7 +133,7 @@ Apex-Buddy/
    │  ├─ landing/DeckPreview.tsx   # Animated hero deck preview
    │  ├─ dashboard/
    │  │  ├─ DashboardProvider.tsx  # Auth load, token status, Realtime, playback engine, CRUD, logs
-   │  │  ├─ DashboardShell.tsx     # Persistent chrome + page-shaped boot skeleton, fatal state, sidebar/top bar/mobile nav
+   │  │  ├─ DashboardShell.tsx     # Persistent chrome + boot skeleton, fatal state, sidebar hide/show + preference
    │  │  ├─ Sidebar.tsx, TopBar.tsx, MobileNav.tsx
    │  │  ├─ ListenerCard.tsx       # YouTube listener controls, manual override, live feed
    │  │  ├─ SoundboardDeck.tsx, PadButton.tsx
@@ -483,6 +483,12 @@ In OBS Studio (or Streamlabs Desktop / OBS-compatible apps):
 - **Mute** (top bar Mute button or Settings) sets the effective master volume to `0` while keeping everything running: sounds are logged and toasted in OBS (silently) so you can verify routing. Mute state is stored per browser in `localStorage` (`apexbuddy:muted`).
 - **STOP ALL** immediately stops all local playback and sends `stop_all` to OBS (stops every sound and chime, clears toasts).
 
+### Sidebar
+
+- On desktop (`lg` and wider), the **panel button at the left of the top bar** hides the 252 px sidebar (and expands the main area) or brings it back. The button shows `PanelLeftClose` while the sidebar is visible and switches to `PanelLeftOpen` with a volt highlight when hidden; its accessible name toggles between **Hide sidebar** and **Show sidebar**.
+- The choice is stored in the first-party `ab_sidebar_hidden` cookie for one year and read by the server-rendered dashboard layout, so a hidden sidebar stays hidden from the first paint after a refresh (no expand/collapse flash). Clearing site data resets it.
+- On phones/tablets the sidebar is replaced by the fixed bottom tab bar, so the toggle is hidden.
+
 ### YouTube listener states
 
 - **Hunting for your livestream…** — auto mode checks `liveBroadcasts.list?part=snippet&broadcastStatus=active&mine=true` every 15 seconds. Go live on the linked channel and it attaches automatically.
@@ -522,7 +528,7 @@ Public, server-rendered policy pages live at `/terms`, `/privacy`, `/cookies` an
 | ----- | -------- | ------ |
 | `/terms` | Terms of Service | Acceptance, eligibility, the free service, Google/YouTube terms, your content & license, acceptable use, streamer duties, loyalty points (no monetary value), third parties, availability, termination, disclaimers, liability limit, indemnity, governing law, changes, contact |
 | `/privacy` | Privacy Policy | What is collected (Google account, read-only channel / livestream / chat data, commands, uploads, settings, logs, viewer point balances), how it is used, the **Google API Services User Data Policy Limited Use disclosure**, sharing (Supabase/Vercel/Google, no sale, no ads/AI training), retention & deletion, overlay visibility, security, rights & choices, children, international transfers, contact |
-| `/cookies` | Cookie Policy | Exact cookies (`sb-<ref>-auth-token`, `sb-<ref>-auth-token-code-verifier`, `ab_yt_token`, `ab_yt_at` — HttpOnly, 55 min) and browser-storage keys (`apexbuddy:muted` and `apexbuddy:storage-notice:v1` in `localStorage`), plus what is never used (ads, analytics, pixels, cross-site tracking) |
+| `/cookies` | Cookie Policy | Exact cookies (`sb-<ref>-auth-token`, `sb-<ref>-auth-token-code-verifier`, `ab_yt_token`, `ab_yt_at` — HttpOnly, 55 min, plus the `ab_sidebar_hidden` sidebar preference), browser-storage keys (`apexbuddy:muted` and `apexbuddy:storage-notice:v1` in `localStorage`), plus what is never used (ads, analytics, pixels, cross-site tracking) |
 | `/acceptable-use` | Acceptable Use Policy | Sound/content standards, streaming & chat conduct, points abuse, technical security (no probing, key brute-forcing, RLS bypass), reporting & enforcement |
 
 **Consent UX wired into the app:**
@@ -671,7 +677,7 @@ npm run wait-for-health -- --base-url https://<your-domain>  # Poll /api/health 
 
 - Builds succeed without environment variables (pages render a helpful "not configured" state), but sign-in and the dashboard need the two Supabase variables.
 - **Unit/integration tests (`npm test`):** Vitest covers cookie options, security headers/CSP, YouTube relay + circuit breaker, points helpers, cooldown ledger, fetch timeout, health/readiness, logger redaction and the `0004` migration contract. No network or Supabase project needed.
-- **E2E tests (`npm run test:e2e`):** Playwright starts an in-memory mock Supabase server (`tests/e2e/mock-supabase.ts`, port 54321) and Next dev on port 3100 with its own `.next-e2e` cache. It checks dashboard boot/search/pagination/mutations, responsive layouts at 390/768/1440 px, CLS < 0.1, reduced-motion behavior, security headers, health/readiness, auth redirects, relay 404/401/rate-limit-fail-open paths, YouTube session status and sign-out cookie clearing. Locally it uses the installed **Microsoft Edge** (`channel: "msedge"`); in CI set `PLAYWRIGHT_CHANNEL=chromium` after `npx playwright install --with-deps chromium`. It needs no `.env.local` and never touches a real Supabase project or YouTube.
+- **E2E tests (`npm run test:e2e`):** Playwright starts an in-memory mock Supabase server (`tests/e2e/mock-supabase.ts`, port 54321) and Next dev on port 3100 with its own `.next-e2e` cache. It checks dashboard boot/search/pagination/mutations, sidebar hide/show + remembered preference, responsive layouts at 390/768/1440 px, CLS < 0.1, reduced-motion behavior, security headers, health/readiness, auth redirects, relay 404/401/rate-limit-fail-open paths, YouTube session status and sign-out cookie clearing. Locally it uses the installed **Microsoft Edge** (`channel: "msedge"`); in CI set `PLAYWRIGHT_CHANNEL=chromium` after `npx playwright install --with-deps chromium`. It needs no `.env.local` and never touches a real Supabase project or YouTube.
 - **Load check (`scripts/load-check.mjs`):** see [Latency budgets & load check](#latency-budgets--load-check). **Health wait (`scripts/wait-for-health.mjs`):** see [Automated deploy with auto-rollback](#automated-deploy-with-auto-rollback-github-actions).
 
 ### Operations scripts (Bash / SQL Editor)
