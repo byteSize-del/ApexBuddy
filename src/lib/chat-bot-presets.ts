@@ -64,9 +64,9 @@ export const TEXT_COMMAND_PRESETS = [
   },
   {
     trigger: "!commands",
-    response: "Try !discord, !socials, !points, or soundboard triggers!",
+    response: "See all commands: {url}",
     cooldown_sec: 10,
-    user_cooldown_sec: 30,
+    user_cooldown_sec: 20,
   },
 ] as const;
 

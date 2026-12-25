@@ -49,6 +49,7 @@ export const MOCK_PROFILE = {
   yt_channel_title: "ApexBuddy Test Channel",
   yt_channel_avatar: null as string | null,
   yt_subscriber_count: 1234,
+  public_slug: "apexbuddy-test-channel",
   overlay_key: "e2e0overlay0key0abcd",
   global_volume: 80,
   global_cooldown_sec: 2,
@@ -421,6 +422,49 @@ function handleRpc(
   state: MockState,
 ): void {
   switch (fn) {
+    case "get_public_commands": {
+      const raw = String(body.p_channel ?? "")
+        .trim()
+        .toLowerCase()
+        .replace(/^@+/, "");
+      const slug = raw
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-+|-+$/g, "")
+        .slice(0, 42);
+      const profileSlug = String(state.profile.public_slug ?? "").toLowerCase();
+      const channelId = String(state.profile.yt_channel_id ?? "").toLowerCase();
+      if (!slug || (slug !== profileSlug && raw !== channelId)) {
+        sendJson(res, 200, null);
+        return;
+      }
+      sendJson(res, 200, {
+        channel: {
+          slug: profileSlug,
+          title: state.profile.yt_channel_title,
+          avatar: state.profile.yt_channel_avatar,
+          subscriber_count: state.profile.yt_subscriber_count,
+        },
+        sound_commands: state.commands
+          .filter((cmd) => Boolean(cmd.enabled))
+          .map((cmd) => ({
+            trigger: cmd.trigger,
+            label: cmd.label,
+            category: cmd.category,
+            point_cost: cmd.point_cost,
+            cooldown_sec: cmd.cooldown_sec,
+            user_cooldown_sec: cmd.user_cooldown_sec,
+          })),
+        text_commands: state.chatCommands
+          .filter((cmd) => Boolean(cmd.enabled))
+          .map((cmd) => ({
+            trigger: cmd.trigger,
+            response: cmd.response,
+            cooldown_sec: cmd.cooldown_sec,
+            user_cooldown_sec: cmd.user_cooldown_sec,
+          })),
+      });
+      return;
+    }
     case "viewer_points_stats": {
       sendJson(res, 200, viewerStats(state.viewers));
       return;

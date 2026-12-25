@@ -106,7 +106,8 @@ Apex-Buddy/
 │     ├─ 0002_points.sql           # Viewer loyalty points: columns, viewer_points, RPCs, leaderboard (idempotent)
 │     ├─ 0003_cooldowns.sql        # Per-viewer cooldowns: commands.user_cooldown_sec + profiles.viewer_cooldown_sec (idempotent)
 │     ├─ 0004_production_hardening.sql  # Relay rate limits, points stats RPC, log indexes, private Realtime policies (idempotent)
-│     └─ 0005_chat_bot.sql         # Bot settings, reply_template, chat_commands, chat_timers, SECURITY INVOKER RPCs (idempotent)
+│     ├─ 0005_chat_bot.sql         # Bot settings, reply_template, chat_commands, chat_timers, SECURITY INVOKER RPCs (idempotent)
+│     └─ 0006_public_commands.sql  # profiles.public_slug + trigger + sanitized get_public_commands() RPC (idempotent)
 └─ src/
    ├─ middleware.ts                # Refreshes session; guards /dashboard/*
    ├─ app/
@@ -118,6 +119,7 @@ Apex-Buddy/
    │  ├─ privacy/page.tsx          # Privacy Policy (Google Limited Use + YouTube API disclosures)
    │  ├─ cookies/page.tsx          # Cookie Policy (exact cookies + browser-storage keys)
    │  ├─ acceptable-use/page.tsx   # Acceptable Use Policy
+   │  ├─ commands/[channel]/page.tsx  # Public per-streamer command library (!commands link, ISR 30s)
    │  ├─ not-found.tsx
    │  ├─ auth/callback/route.ts    # PKCE exchange + HttpOnly YouTube token cookie
    │  ├─ auth/signout/route.ts     # POST: revokes Supabase session, clears auth + YouTube cookies
@@ -165,6 +167,7 @@ Apex-Buddy/
       ├─ cooldowns.ts              # Pure 4-layer cooldown ledger with reservation + rollback
       ├─ legal.ts                  # Policy registry, contact email, last-updated date, external links
       ├─ points.ts                 # Points defaults/limits, viewer key + formatting helpers
+      ├─ public-commands.ts        # Public /commands/[channel] slug & URL helpers
       ├─ realtime.ts               # Channel name + event names
       ├─ realtime-connection.ts    # Resilient Realtime Broadcast channel supervisor
       ├─ search.ts                 # sanitizeSearch() shared by log + points search

@@ -12,6 +12,8 @@ export interface Profile {
   yt_channel_title: string | null;
   yt_channel_avatar: string | null;
   yt_subscriber_count: number | null;
+  /** Public URL slug for /commands/[channel] (migration 0006_public_commands.sql). */
+  public_slug?: string | null;
   overlay_key: string;
   global_volume: number; // 0–100
   global_cooldown_sec: number;

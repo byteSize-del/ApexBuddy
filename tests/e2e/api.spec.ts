@@ -76,6 +76,23 @@ test.describe("Production endpoints and guard rails", () => {
     expect(response.status()).toBeLessThan(400);
     expect(response.headers().location).toContain("/?auth=required");
   });
+
+  test("public streamer command library renders enabled commands without auth or private fields", async ({
+    page,
+    request,
+  }) => {
+    await page.goto("/commands/apexbuddy-test-channel");
+    await expect(page.getByRole("heading", { name: "ApexBuddy Test Channel" })).toBeVisible();
+    await expect(page.getByText("!airhorn")).toBeVisible();
+    await expect(page.getByText("!bruh")).toBeVisible();
+    await expect(page.getByText("!drum")).toHaveCount(0);
+    const html = await page.content();
+    expect(html).not.toContain("streamer@example.test");
+    expect(html).not.toContain("e2e0overlay0key0abcd");
+
+    const missing = await request.get("/commands/does-not-exist-xyz");
+    expect(missing.status()).toBe(404);
+  });
 });
 
 test.describe("YouTube relay + token lifecycle (mocked Supabase)", () => {

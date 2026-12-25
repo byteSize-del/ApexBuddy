@@ -81,7 +81,7 @@ export function ChatCommandModal({
       open={open}
       onClose={onClose}
       title={editingCmd ? `Edit ${editingCmd.trigger}` : "New text command"}
-      description="Use {user}, {trigger}, {points}, {balance}, or {count} inside the reply."
+      description="Use {user}, {trigger}, {points}, {balance}, {count}, or {url} inside the reply."
       busy={busy}
       footer={
         <>

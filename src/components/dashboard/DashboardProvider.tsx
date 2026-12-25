@@ -25,6 +25,7 @@ import {
 import { AUTO_LISTEN_STORAGE_KEY, MUTE_STORAGE_KEY, SOUNDS_BUCKET, YT_SESSION_TTL_MS } from "@/lib/constants";
 import { CooldownLedger, type CooldownReservation } from "@/lib/cooldowns";
 import { POINTS_LIMITS, viewerKeyFor } from "@/lib/points";
+import { buildPublicCommandsUrl, resolveChannelSlug } from "@/lib/public-commands";
 import { OVERLAY_EVENTS, overlayChannelName } from "@/lib/realtime";
 import { connectRelayChannel } from "@/lib/realtime-connection";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
@@ -555,9 +556,14 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
           yt_channel_avatar: nextAvatar || null,
           yt_subscriber_count: channel.subscriberCount,
         };
-        const { error } = await supabase.from("profiles").update(patch).eq("id", current.id);
+        const { data: updatedRow, error } = await supabase
+          .from("profiles")
+          .update(patch)
+          .eq("id", current.id)
+          .select("*")
+          .single();
         if (error) throw error;
-        applyProfile({ ...current, ...patch });
+        applyProfile((updatedRow ?? { ...current, ...patch }) as Profile);
       } catch (err) {
         if (err instanceof YouTubeAuthError) {
           markTokenExpired();
@@ -1176,38 +1182,65 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
           return;
         }
 
-        const textCmd = chatCommandsRef.current.find((c) => c.trigger === trigger && c.enabled);
-        if (!textCmd) return;
-        const decision = cooldownLedger.reserve({
-          commandId: `text:${textCmd.id}`,
-          viewerKey,
-          now: Date.now(),
-          rules: {
-            commandMs: Math.max(0, textCmd.cooldown_sec) * 1000,
-            viewerCommandMs: Math.max(0, textCmd.user_cooldown_sec) * 1000,
-            viewerBoardMs: 0,
-            globalMs: 0,
-          },
-        });
-        if (!decision.allowed) return;
+        const origin = typeof window !== "undefined" ? window.location.origin : undefined;
+        const slug = profileRef.current ? resolveChannelSlug(profileRef.current) : null;
+        const commandsUrl = slug ? buildPublicCommandsUrl(slug, origin) : "";
 
-        const rendered = renderBotTemplate(textCmd.response, {
-          user: viewer,
-          trigger: textCmd.trigger,
-          points: viewerBalance ?? 0,
-          balance: viewerBalance ?? 0,
-          count: textCmd.use_count + 1,
-        });
-        if (!rendered) return;
-        bumpChatCommandUse(textCmd.id);
-        void dispatchBotMessage({
-          kind: "command",
-          title: textCmd.trigger,
-          message: rendered,
-          viewer,
-          postToOverlay: textCmd.post_to_overlay,
-          postToChat: textCmd.post_to_chat,
-        });
+        const textCmd = chatCommandsRef.current.find((c) => c.trigger === trigger && c.enabled);
+        if (textCmd) {
+          const decision = cooldownLedger.reserve({
+            commandId: `text:${textCmd.id}`,
+            viewerKey,
+            now: Date.now(),
+            rules: {
+              commandMs: Math.max(0, textCmd.cooldown_sec) * 1000,
+              viewerCommandMs: Math.max(0, textCmd.user_cooldown_sec) * 1000,
+              viewerBoardMs: 0,
+              globalMs: 0,
+            },
+          });
+          if (!decision.allowed) return;
+
+          const rendered = renderBotTemplate(textCmd.response, {
+            user: viewer,
+            trigger: textCmd.trigger,
+            points: viewerBalance ?? 0,
+            balance: viewerBalance ?? 0,
+            count: textCmd.use_count + 1,
+            url: commandsUrl,
+          });
+          if (!rendered) return;
+          bumpChatCommandUse(textCmd.id);
+          void dispatchBotMessage({
+            kind: "command",
+            title: textCmd.trigger,
+            message: rendered,
+            viewer,
+            postToOverlay: textCmd.post_to_overlay,
+            postToChat: textCmd.post_to_chat,
+          });
+          return;
+        }
+
+        // Built-in !commands reply: automatically shares the streamer's public command library link.
+        if (trigger === "!commands" && commandsUrl) {
+          const decision = cooldownLedger.reserve({
+            commandId: "builtin:commands",
+            viewerKey,
+            now: Date.now(),
+            rules: { commandMs: 10_000, viewerCommandMs: 20_000, viewerBoardMs: 0, globalMs: 0 },
+          });
+          if (!decision.allowed) return;
+          const current = profileRef.current;
+          void dispatchBotMessage({
+            kind: "command",
+            title: "!commands",
+            message: `Commands list: ${commandsUrl}`,
+            viewer,
+            postToOverlay: current?.bot_redeem_announce_overlay ?? BOT_DEFAULTS.bot_redeem_announce_overlay,
+            postToChat: Boolean(current?.bot_chat_enabled ?? BOT_DEFAULTS.bot_chat_enabled),
+          });
+        }
       })();
     },
     [bumpChatCommandUse, cooldownLedger, dispatchBotMessage, executeTrigger, notifyPointsChanged],

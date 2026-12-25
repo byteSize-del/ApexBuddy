@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import {
+  ArrowUpRight,
   AudioLines,
   Coins,
   Pause,
@@ -18,6 +19,7 @@ import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { Toggle } from "@/components/ui/Toggle";
 import { categoryMeta } from "@/lib/constants";
 import { formatPoints } from "@/lib/points";
+import { resolveChannelSlug } from "@/lib/public-commands";
 import type { Command } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -95,6 +97,7 @@ export default function CommandsPage() {
     () => commands.map((cmd) => ({ id: cmd.id, trigger: cmd.trigger })),
     [commands],
   );
+  const channelSlug = useMemo(() => (profile ? resolveChannelSlug(profile) : null), [profile]);
 
   function openCreate() {
     setEditing(null);
@@ -155,17 +158,30 @@ export default function CommandsPage() {
             Map each <span className="font-mono text-ink/85">!trigger</span> to a sound, optional point cost, and cooldowns.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={openCreate}
-          onPointerEnter={prefetchCommandModal}
-          onFocus={prefetchCommandModal}
-          disabled={!profile}
-          className="inline-flex h-11 items-center gap-2 rounded-xl bg-volt px-5 text-sm font-bold text-obsidian shadow-[0_12px_30px_-12px_rgba(255,176,0,0.8)] transition hover:bg-volt-soft active:translate-y-px disabled:opacity-50"
-        >
-          <Plus className="h-4 w-4" strokeWidth={2.6} />
-          New Command
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {channelSlug && (
+            <a
+              href={`/commands/${encodeURIComponent(channelSlug)}`}
+              target="_blank"
+              rel="noreferrer noopener"
+              className="inline-flex h-11 items-center gap-1.5 rounded-xl border border-line-strong bg-raised px-4 text-sm font-semibold text-ink transition hover:border-volt/60 hover:text-volt"
+            >
+              Public list
+              <ArrowUpRight className="h-4 w-4" />
+            </a>
+          )}
+          <button
+            type="button"
+            onClick={openCreate}
+            onPointerEnter={prefetchCommandModal}
+            onFocus={prefetchCommandModal}
+            disabled={!profile}
+            className="inline-flex h-11 items-center gap-2 rounded-xl bg-volt px-5 text-sm font-bold text-obsidian shadow-[0_12px_30px_-12px_rgba(255,176,0,0.8)] transition hover:bg-volt-soft active:translate-y-px disabled:opacity-50"
+          >
+            <Plus className="h-4 w-4" strokeWidth={2.6} />
+            New Command
+          </button>
+        </div>
       </div>
 
       {/* Stats */}
