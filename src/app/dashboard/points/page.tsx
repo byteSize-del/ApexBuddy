@@ -401,10 +401,8 @@ export default function PointsPage() {
         <div>
           <p className="label-caps text-volt">Viewer Points</p>
           <h1 className="mt-2 text-2xl font-bold tracking-[-0.02em] sm:text-[28px]">Loyalty &amp; leaderboard</h1>
-          <p className="mt-2 max-w-2xl text-[13px] leading-relaxed text-muted">
-            Chat regulars earn loyalty points automatically, and paid pads spend them when a sound plays.
-            Give your viewers a starting balance, tune earn rules in{" "}
-            <span className="font-mono text-ink/80">Settings</span>, and grant or deduct points by hand here.
+          <p className="mt-1.5 text-[13px] text-muted">
+            Chatters earn points automatically and spend them on paid pads. Tune rates in Settings.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -531,13 +529,13 @@ export default function PointsPage() {
             <section className="panel overflow-hidden">
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-4 sm:px-5">
                 <div className="flex items-center gap-3">
-                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-volt/25 bg-volt/10 text-volt">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-line bg-raised/80 text-muted">
                     <Trophy className="h-[18px] w-[18px]" />
                   </span>
                   <div>
                     <h2 className="text-base font-semibold tracking-tight">Top viewers</h2>
                     <p className="text-[12px] text-muted">
-                      Ranked by current balance. The same top list can appear on your OBS overlay.
+                      Ranked by balance · optional on your OBS overlay.
                     </p>
                   </div>
                 </div>
@@ -611,9 +609,8 @@ export default function PointsPage() {
             <div className="flex flex-col gap-3 border-b border-line px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
               <div>
                 <h2 className="text-base font-semibold tracking-tight">Viewer balances</h2>
-                <p className="mt-0.5 text-[12px] leading-relaxed text-muted">
-                  Grant or deduct points manually — changes save instantly and refresh the overlay
-                  leaderboard.
+                <p className="mt-0.5 text-[12px] text-muted">
+                  Manual changes save immediately and update the overlay.
                 </p>
               </div>
               <div className="relative w-full sm:w-64">
@@ -928,26 +925,20 @@ export default function PointsPage() {
             )}
           </section>
 
-          {/* How points work */}
-          <div className="grid gap-3 sm:grid-cols-3">
-            <InfoTile
-              icon={Gift}
-              title="Earn"
-              text="Every chat message can earn points, rate-limited per viewer by your earn cooldown. New viewers get your starting balance the first time they’re seen."
-              tone="text-mint"
-            />
-            <InfoTile
-              icon={Coins}
-              title="Spend"
-              text="Give pads a point cost and viewer cooldown in Commands. Points are deducted only when the sound actually plays — any cooldown block and manual pad clicks from your deck are free."
-              tone="text-volt"
-            />
-            <InfoTile
-              icon={Trophy}
-              title="Show off"
-              text="Turn on the overlay leaderboard in Settings to show your top viewers in OBS. Balances and ranks refresh live as chat earns and spends."
-              tone="text-ink"
-            />
+          {/* Compact summary */}
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-line/70 pt-4 text-[11.5px] text-muted">
+            <span className="inline-flex items-center gap-1.5">
+              <Gift className="h-3.5 w-3.5 text-mint" />
+              <strong className="font-semibold text-ink/90">Earn:</strong> auto per chat message (rate-limited)
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <Coins className="h-3.5 w-3.5 text-volt" />
+              <strong className="font-semibold text-ink/90">Spend:</strong> charged only when a paid sound plays
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <Trophy className="h-3.5 w-3.5 text-muted" />
+              <strong className="font-semibold text-ink/90">Overlay:</strong> toggle leaderboard in Settings
+            </span>
           </div>
         </>
       )}
@@ -985,30 +976,6 @@ function StatTile({
         {label}
       </span>
       <span className={cn("font-mono text-2xl font-bold tracking-tight", tone)}>{value}</span>
-    </div>
-  );
-}
-
-function InfoTile({
-  icon: Icon,
-  title,
-  text,
-  tone,
-}: {
-  icon: typeof Coins;
-  title: string;
-  text: string;
-  tone: string;
-}) {
-  return (
-    <div className="panel flex items-start gap-3 p-4">
-      <span className={cn("flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-line-strong bg-raised", tone)}>
-        <Icon className="h-[18px] w-[18px]" />
-      </span>
-      <div className="min-w-0">
-        <p className="text-[13px] font-semibold text-ink">{title}</p>
-        <p className="mt-1 text-[12px] leading-relaxed text-muted">{text}</p>
-      </div>
     </div>
   );
 }

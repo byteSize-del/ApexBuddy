@@ -113,9 +113,8 @@ export function ListenerCard() {
                 {pillLabel}
               </span>
             </div>
-            <p className="mt-1 max-w-xl text-[13px] leading-relaxed text-muted">
-              Auto-detects your active livestream from your linked Google account and polls chat for{" "}
-              <span className="font-mono text-ink/85">!commands</span>.
+            <p className="mt-0.5 text-[13px] text-muted">
+              Auto-detects your active stream and reads <span className="font-mono text-ink/85">!commands</span> from chat.
             </p>
           </div>
         </div>
@@ -150,8 +149,8 @@ export function ListenerCard() {
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
             <p>
               {tokenState === "expired"
-                ? "YouTube access expired — Google tokens last about an hour. Reconnect to keep listening; your commands and OBS overlay stay exactly as they are."
-                : "Connect YouTube once so ApexBuddy can auto-detect your livestream and read live chat. Read-only access only."}
+                ? "YouTube access expired (~1 hr token limit). Reconnect to keep listening — your deck and overlay stay intact."
+                : "Connect YouTube (read-only) to auto-detect your stream and read live chat."}
             </p>
           </div>
           <button
@@ -188,9 +187,8 @@ export function ListenerCard() {
                 </span>
               )}
             </div>
-            <p className="mt-2 text-[12px] leading-relaxed text-muted">
-              Auto-detect can’t see your broadcast? Paste your livestream URL or 11-character Video ID and
-              ApexBuddy will resolve its live chat directly.
+            <p className="mt-1.5 text-[12px] text-muted">
+              Can’t auto-detect? Paste a live URL or 11-character video ID.
             </p>
 
             <form onSubmit={handleManualSubmit} className="mt-3 flex flex-col gap-2 sm:flex-row">
@@ -242,21 +240,22 @@ export function ListenerCard() {
             )}
           </div>
 
-          <p className="flex items-start gap-2 text-[11px] leading-relaxed text-muted">
-            <span className="mt-[5px] h-1.5 w-1.5 shrink-0 rounded-full bg-volt" />
-            <span>
-              Chat redemptions stack each pad’s sound cooldown, its per-viewer cooldown,{" "}
-              {viewerCooldownSec > 0 && (
-                <>
-                  your <span className="font-mono text-ink/80">{viewerCooldownSec}s</span> board-wide
-                  viewer cooldown,{" "}
-                </>
-              )}
-              and your <span className="font-mono text-ink/80">{globalCooldownSec}s</span> global cooldown —
-              and paid pads need enough loyalty points. Manual pad clicks stay instant and free. The first
-              poll after starting skips recent chat history, so old commands never fire.
+          <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px] text-muted">
+            <span className="rounded-md border border-line/80 bg-obsidian/50 px-2 py-1">
+              global {globalCooldownSec > 0 ? `${globalCooldownSec}s` : "off"}
             </span>
-          </p>
+            {viewerCooldownSec > 0 && (
+              <span className="rounded-md border border-line/80 bg-obsidian/50 px-2 py-1">
+                viewer-wide {viewerCooldownSec}s
+              </span>
+            )}
+            <span className="rounded-md border border-line/80 bg-obsidian/50 px-2 py-1">
+              manual clicks free
+            </span>
+            <span className="rounded-md border border-line/80 bg-obsidian/50 px-2 py-1">
+              skips chat backlog
+            </span>
+          </div>
         </div>
 
         {/* RIGHT: live feed */}
@@ -404,11 +403,9 @@ const StatusBlock = memo(function StatusBlock({
         </span>
         <div className="min-w-0">
           <p className="text-sm font-semibold text-ink">Listener is off</p>
-          <p className="mt-1 text-[12px] leading-relaxed text-muted">
-            Flip it on when you go live. Nothing polls YouTube until you press{" "}
-            <span className="text-ink/85">Start Chat Listener</span> — and the OBS overlay stays connected
-            either way.
-          </p>
+            <p className="mt-1 text-[12px] text-muted">
+              Nothing polls yet — press <span className="text-ink/85">Start Chat Listener</span> when you go live.
+            </p>
         </div>
       </div>
     </div>

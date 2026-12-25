@@ -139,9 +139,8 @@ export default function SettingsPage() {
         <div>
           <p className="label-caps text-volt">Account Settings</p>
           <h1 className="mt-2 text-2xl font-bold tracking-[-0.02em] sm:text-[28px]">Studio settings</h1>
-          <p className="mt-2 max-w-2xl text-[13px] leading-relaxed text-muted">
-            Your identity, linked YouTube channel, playback defaults and overlay credentials — all stored in
-            your own Supabase project.
+          <p className="mt-1.5 text-[13px] text-muted">
+            Account, linked channel, playback rules, loyalty points, and overlay key.
           </p>
         </div>
         <Link
@@ -199,10 +198,10 @@ export default function SettingsPage() {
                   />
                   {tokenLabel}
                 </p>
-                <p className="mt-1 text-[12px] leading-relaxed text-muted">
+                <p className="mt-1 text-[12px] text-muted">
                   {tokenFresh
-                    ? "Read-only YouTube token is held in a secure HttpOnly cookie on this browser. Google tokens last about an hour."
-                    : "Reconnect YouTube to auto-detect your livestream, listen to chat and refresh channel details."}
+                    ? "Read-only token stored in an HttpOnly cookie (~1 hr lifespan)."
+                    : "Reconnect to detect your stream and read live chat."}
                 </p>
               </div>
               <button
@@ -381,7 +380,7 @@ export default function SettingsPage() {
                     : `Saved — chat triggers now wait ${seconds}s between sounds.`
                 }
                 fallbackError="Could not save the global cooldown."
-                help="Everyone must wait this long between any two chat-triggered sounds, on top of each pad's sound cooldown. Manual pad clicks on the deck always fire instantly so you can layer sounds. Maximum 300s."
+            help="Everyone waits this long between any two chat sounds. Deck clicks bypass this."
                 onSave={setGlobalCooldownSec}
               />
               <CooldownControl
@@ -397,7 +396,7 @@ export default function SettingsPage() {
                     : `Saved — each viewer now waits ${seconds}s between chat sounds.`
                 }
                 fallbackError="Could not save the viewer cooldown."
-                help="Each viewer must wait this long before redeeming another sound from chat (any pad). Per-pad viewer cooldowns are set on each command in Commands. Manual pad clicks skip this too. Maximum 300s."
+            help="Each viewer waits this long across all pads. Per-pad cooldowns live in Commands."
                 onSave={setViewerCooldownSec}
               />
             </div>
@@ -534,10 +533,8 @@ export default function SettingsPage() {
             </span>
             <div>
               <h2 className="text-base font-semibold tracking-tight">Sign out of this device</h2>
-              <p className="mt-1 max-w-xl text-[12px] leading-relaxed text-muted">
-                Ends your Supabase session and clears the secure YouTube token cookie on this browser. Chat
-                listening stops immediately; your commands, sounds, logs and overlay key stay saved for next
-                time.
+              <p className="mt-1 max-w-xl text-[12px] text-muted">
+                Ends your session and clears YouTube cookies on this browser. Commands and overlay settings stay saved.
               </p>
             </div>
           </div>
@@ -702,8 +699,8 @@ function PointsSettingsCard() {
                   pts
                 </span>
               </div>
-              <p className="mt-1.5 text-[11px] leading-relaxed text-muted">
-                0–1,000. 0 pauses chat earning.
+              <p className="mt-1.5 text-[11px] text-muted">
+                0–1,000 (0 pauses).
               </p>
             </div>
             <div>
@@ -726,8 +723,8 @@ function PointsSettingsCard() {
                   sec
                 </span>
               </div>
-              <p className="mt-1.5 text-[11px] leading-relaxed text-muted">
-                Per viewer. 0–3,600s between earn ticks.
+              <p className="mt-1.5 text-[11px] text-muted">
+                0–3,600s per viewer.
               </p>
             </div>
             <div>
@@ -750,8 +747,8 @@ function PointsSettingsCard() {
                   pts
                 </span>
               </div>
-              <p className="mt-1.5 text-[11px] leading-relaxed text-muted">
-                Granted once when a viewer is first seen. 0–1,000,000.
+              <p className="mt-1.5 text-[11px] text-muted">
+                New viewers (0–1,000,000).
               </p>
             </div>
           </div>
@@ -777,10 +774,10 @@ function PointsSettingsCard() {
               )}
               {savingRules ? "Saving…" : "Save points rules"}
             </button>
-            <span className="text-[11px] leading-relaxed text-muted">
+            <span className="text-[11px] text-muted">
               {rulesDirty && rulesValid
-                ? "Unsaved changes — viewers keep earning under the saved rules until you save."
-                : "The first chat message from a new viewer joins them and pays the starting balance plus the first-message reward."}
+                ? "Unsaved changes — press Save to apply."
+                : "Applies to new chat messages right away."}
             </span>
           </div>
 
@@ -816,9 +813,8 @@ function PointsSettingsCard() {
           <div className="flex items-center justify-between gap-3 rounded-xl border border-line bg-obsidian/50 px-3.5 py-3">
             <div className="min-w-0">
               <p className="text-[13px] font-semibold text-ink">Show top viewers on the overlay</p>
-              <p className="mt-0.5 text-[11px] leading-relaxed text-muted">
-                Adds a compact Loyalty Leaderboard to the top-right corner of your OBS overlay. It
-                refreshes live as balances change.
+              <p className="mt-0.5 text-[11px] text-muted">
+                Shows your top viewers in the top-right corner of OBS.
               </p>
             </div>
             <Toggle
@@ -855,9 +851,8 @@ function PointsSettingsCard() {
                 })}
               </div>
             </div>
-            <p className="mt-2 text-[11px] leading-relaxed text-muted">
-              Only viewers with points above zero are listed. The overlay reads names and balances through
-              a sanitized RPC — never emails, user IDs or tokens.
+            <p className="mt-2 text-[11px] text-muted">
+              Only viewers with &gt;0 pts are shown, via a sanitized RPC.
             </p>
           </div>
 
@@ -1066,8 +1061,8 @@ function SectionCard({
 }) {
   return (
     <section className={cn("panel overflow-hidden", className)}>
-      <div className="flex items-center gap-3 border-b border-line px-5 py-4">
-        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-volt/25 bg-volt/10 text-volt">
+      <div className="flex items-center gap-3 border-b border-line/70 px-5 py-4">
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-line bg-raised/80 text-muted">
           <Icon className="h-[18px] w-[18px]" />
         </span>
         <div className="min-w-0">

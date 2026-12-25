@@ -123,9 +123,8 @@ export default function OverlaySetupPage() {
           <h1 className="mt-2 text-2xl font-bold tracking-[-0.02em] sm:text-[28px]">
             Beam sounds into OBS
           </h1>
-          <p className="mt-2 max-w-2xl text-[13px] leading-relaxed text-muted">
-            One transparent Browser Source is all OBS needs. It sits quietly on top of your scene, listens on
-            your private realtime channel, and shows a toast whenever a sound fires.
+          <p className="mt-1.5 text-[13px] text-muted">
+            Copy your private URL into one transparent 1920 × 1080 Browser Source.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -172,13 +171,13 @@ export default function OverlaySetupPage() {
           {/* Private URL */}
           <section className="panel overflow-hidden">
             <div className="flex items-center gap-3 border-b border-line px-5 py-4">
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-volt/25 bg-volt/10 text-volt">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-line bg-raised/80 text-muted">
                 <MonitorPlay className="h-[18px] w-[18px]" />
               </span>
               <div className="min-w-0">
                 <h2 className="text-base font-semibold tracking-tight">Your private overlay URL</h2>
                 <p className="text-[12px] text-muted">
-                  Treat it like a password — anyone with this link can watch your overlay.
+                  Keep this link private — anyone with it can view your overlay.
                 </p>
               </div>
             </div>
@@ -208,10 +207,8 @@ export default function OverlaySetupPage() {
                     className="shrink-0"
                   />
                 </div>
-                <p className="mt-2 text-[11px] leading-relaxed text-muted">
-                  The URL includes your secret overlay key (a UUID). The browser overlay never touches your
-                  account tables — it only asks Supabase for a sanitized sound list via the{" "}
-                  <code className="font-mono text-ink/80">get_overlay_config</code> function.
+                <p className="mt-2 text-[11px] text-muted">
+                  Uses a sanitized RPC (<code className="font-mono text-ink/80">get_overlay_config</code>) — never exposes account data.
                 </p>
               </div>
 
@@ -250,9 +247,8 @@ export default function OverlaySetupPage() {
                   <KeyRound className="mt-0.5 h-4 w-4 shrink-0 text-muted" />
                   <div className="min-w-0">
                     <p className="text-[13px] font-semibold text-ink">Regenerate key</p>
-                    <p className="mt-1 max-w-sm text-[12px] leading-relaxed text-muted">
-                      Leaked your link? Rotate the key to kill the old URL instantly. Your commands and
-                      sounds stay untouched — you just have to update the Browser Source URL in OBS.
+                    <p className="mt-0.5 max-w-sm text-[12px] text-muted">
+                      Kills the old URL immediately. Paste the new URL into OBS afterward.
                     </p>
                   </div>
                 </div>
@@ -283,13 +279,13 @@ export default function OverlaySetupPage() {
           {/* Relay + test */}
           <section className="panel overflow-hidden">
             <div className="flex items-center gap-3 border-b border-line px-5 py-4">
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-mint/25 bg-mint/10 text-mint">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-line bg-raised/80 text-muted">
                 <AudioLines className="h-[18px] w-[18px]" />
               </span>
               <div className="min-w-0">
                 <h2 className="text-base font-semibold tracking-tight">Realtime relay &amp; test tone</h2>
                 <p className="text-[12px] text-muted">
-                  Dashboard → Supabase Realtime Broadcast → OBS Browser Source.
+                  Send a quick chime to verify OBS hears your overlay.
                 </p>
               </div>
             </div>
@@ -363,14 +359,10 @@ export default function OverlaySetupPage() {
                 </div>
               )}
 
-              <div className="flex items-start gap-2.5 rounded-xl border border-line/80 bg-surface/60 px-3.5 py-3 text-[12px] leading-relaxed text-muted">
-                <Info className="mt-0.5 h-4 w-4 shrink-0 text-muted" />
-                <p>
-                  Keep this dashboard tab open while streaming. It polls YouTube chat for commands, writes
-                  trigger logs and beams each sound to OBS over WebSockets — closing it stops chat commands
-                  and OBS playback, but your overlay stays transparent and connected.
-                </p>
-              </div>
+              <p className="flex items-start gap-2 text-[11.5px] text-muted">
+                <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                <span>Keep the dashboard tab open while live so chat commands continue relaying to OBS.</span>
+              </p>
             </div>
           </section>
         </div>
@@ -379,12 +371,12 @@ export default function OverlaySetupPage() {
         <div className="min-w-0 space-y-6">
           <section className="panel overflow-hidden">
             <div className="flex items-center gap-3 border-b border-line px-5 py-4">
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-line-strong bg-raised text-volt">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-line bg-raised/80 text-muted">
                 <MonitorPlay className="h-[18px] w-[18px]" />
               </span>
               <div className="min-w-0">
-                <h2 className="text-base font-semibold tracking-tight">Add the Browser Source in OBS</h2>
-                <p className="text-[12px] text-muted">Takes about two minutes. Works in OBS Studio &amp; Streamlabs.</p>
+                <h2 className="text-base font-semibold tracking-tight">OBS setup checklist</h2>
+                <p className="text-[12px] text-muted">About 2 minutes in OBS Studio or Streamlabs.</p>
               </div>
             </div>
 
@@ -437,7 +429,7 @@ export default function OverlaySetupPage() {
                 </span>
               </div>
 
-              <dl className="mt-3.5 grid grid-cols-2 gap-2.5">
+              <dl className="mt-3.5 grid grid-cols-2 gap-2">
                 <RefTile label="Width" value="1920 px" />
                 <RefTile label="Height" value="1080 px" />
                 <RefTile label="Control audio via OBS" value="Checked" tone="mint" />
@@ -446,45 +438,18 @@ export default function OverlaySetupPage() {
                 <RefTile label="Custom CSS" value="Leave empty" />
               </dl>
 
-              <div className="mt-4 space-y-2.5 text-[12px] leading-relaxed text-muted">
-                <p className="flex items-start gap-2">
-                  <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-mint" strokeWidth={2.6} />
-                  <span>
-                    <span className="font-medium text-ink/90">Control audio via OBS</span> is what lets
-                    viewers hear sounds in your stream (and VODs). Without it, playback only lives on your
-                    desktop.
-                  </span>
-                </p>
-                <p className="flex items-start gap-2">
-                  <X className="mt-0.5 h-3.5 w-3.5 shrink-0 text-crimson" strokeWidth={2.6} />
-                  <span>
-                    <span className="font-medium text-ink/90">Shutdown source when not visible</span> includes
-                    when the source hides after a scene change. Leave it off and the overlay stays ready on
-                    every scene.
-                  </span>
-                </p>
-                <p className="flex items-start gap-2">
-                  <RefreshCw className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted" />
-                  <span>
-                    In OBS 30+, right-click the Browser Source →{" "}
-                    <span className="font-medium text-ink/90">Refresh cache of current page</span> is the
-                    cleanest way to reconnect or pick up a rotated key.
-                  </span>
-                </p>
-              </div>
+              <p className="mt-3 flex items-start gap-2 text-[11px] text-muted">
+                <RefreshCw className="mt-0.5 h-3 w-3 shrink-0" />
+                <span>In OBS 30+, right-click the source → <span className="text-ink/85">Refresh cache</span> after rotating your key.</span>
+              </p>
             </div>
           </section>
 
           {/* Transparency note */}
-          <div className="flex items-start gap-3 rounded-2xl border border-line bg-surface/60 px-4 py-3.5 text-[12px] leading-relaxed text-muted">
-            <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-mint" />
-            <p>
-              <span className="font-semibold text-ink">Why is nothing visible in OBS right now?</span> The
-              overlay page is fully transparent and shows nothing while idle — only sound toasts appear,
-              for a couple of seconds, when a command fires or you press Test Sound. If you open the URL
-              in a regular browser tab you&apos;ll see a dark backdrop instead of transparency.
-            </p>
-          </div>
+          <p className="flex items-center gap-2 text-[11.5px] text-muted">
+            <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-mint" />
+            <span>The overlay stays completely transparent when idle — only sound toasts appear briefly on triggers.</span>
+          </p>
         </div>
       </div>
 

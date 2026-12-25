@@ -306,8 +306,8 @@ export function CommandModal({
       title={mode === "edit" ? `Edit ${command?.trigger ?? "command"}` : "Add a command"}
       description={
         mode === "edit"
-          ? "Changes save to your deck, refresh the preloaded overlay sounds and apply to the next chat redemption."
-          : "One trigger, one sound, its point cost and cooldowns. Viewers redeem it by typing the trigger in your live chat."
+          ? "Updates apply to your deck, overlay preload, and next chat redemption."
+          : "Link a chat !trigger to a sound, optional point cost, and cooldowns."
       }
       footer={
         <>
@@ -378,9 +378,7 @@ export function CommandModal({
               />
             </div>
             <p className="mt-1.5 text-[11px] text-muted">
-              Viewers type{" "}
-              <span className="font-mono text-ink/85">{normalizedTrigger || "!trigger"}</span> in chat. Letters,
-              numbers, underscores.
+              Chat trigger: <span className="font-mono text-ink/85">{normalizedTrigger || "!trigger"}</span>
             </p>
           </div>
 
@@ -554,8 +552,8 @@ export function CommandModal({
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
               <p className="label-caps text-volt">Chat redemption</p>
-              <p className="mt-1 text-[12px] leading-relaxed text-muted">
-                What a viewer pays to redeem this pad, and how often it can play from chat.
+              <p className="mt-1 text-[12px] text-muted">
+                Optional point cost and chat cooldown limits.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px] text-muted">
@@ -619,11 +617,8 @@ export function CommandModal({
                 })}
               </div>
             </div>
-            <p className="mt-1.5 text-[11px] leading-relaxed text-muted">
-              Each chat redemption costs this many loyalty points{" "}
-              <span className="text-ink/80">(0 = free)</span>. Points are charged only when the sound
-              actually plays — never when a cooldown blocks it or when you click the pad yourself. Earn
-              rates live in <span className="font-mono text-ink/80">Settings → Viewer points &amp; loyalty</span>.
+            <p className="mt-1.5 text-[11px] text-muted">
+              <span className="text-ink/80">0 = free.</span> Charged only when played from chat. Earn rates live in Settings.
             </p>
           </div>
 
@@ -665,9 +660,8 @@ export function CommandModal({
                   );
                 })}
               </div>
-              <p className="mt-1.5 text-[11px] leading-relaxed text-muted">
-                Same viewer, this pad: they must wait this long before redeeming this sound again from
-                chat. <span className="text-ink/80">0 = no wait.</span>
+              <p className="mt-1.5 text-[11px] text-muted">
+                Same viewer, this pad. <span className="text-ink/80">0 = off.</span>
               </p>
             </div>
 
@@ -707,21 +701,15 @@ export function CommandModal({
                   );
                 })}
               </div>
-              <p className="mt-1.5 text-[11px] leading-relaxed text-muted">
-                Everyone, this pad: no one can redeem this sound from chat again until this many seconds
-                pass. <span className="text-ink/80">0 = no wait.</span>
+              <p className="mt-1.5 text-[11px] text-muted">
+                Everyone, this pad. <span className="text-ink/80">0 = off.</span>
               </p>
             </div>
           </div>
 
-          <p className="flex items-start gap-2 rounded-xl border border-line/70 bg-obsidian/50 px-3 py-2.5 text-[11px] leading-relaxed text-muted">
-            <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-volt" />
-            <span>
-              Cooldowns stack and apply to chat only — when several are active, the longest wait wins.
-              Manual pad clicks on your deck always play instantly and free. Board-wide cooldowns for
-              every sound live in{" "}
-              <span className="font-mono text-ink/80">Settings → Playback &amp; chat rules</span>.
-            </span>
+          <p className="flex items-center gap-2 text-[11px] text-muted">
+            <Info className="h-3.5 w-3.5 shrink-0 text-muted" />
+            <span>Longest active cooldown wins. Manual deck clicks are always instant and free.</span>
           </p>
         </div>
 

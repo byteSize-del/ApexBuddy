@@ -262,9 +262,8 @@ export default function LogsPage() {
         <div>
           <p className="label-caps text-volt">Activity Log</p>
           <h1 className="mt-2 text-2xl font-bold tracking-[-0.02em] sm:text-[28px]">Trigger history</h1>
-          <p className="mt-2 max-w-2xl text-[13px] leading-relaxed text-muted">
-            Every chat command and pad press — played, blocked by cooldown or short on points — lands here.
-            Search by <span className="font-mono text-ink/80">!trigger</span> or viewer name.
+          <p className="mt-1.5 text-[13px] text-muted">
+            Every chat command and deck click — search by <span className="font-mono text-ink/85">!trigger</span> or viewer.
           </p>
         </div>
         <button
@@ -559,9 +558,8 @@ export default function LogsPage() {
         )}
       </section>
 
-      <p className="text-[11px] leading-relaxed text-muted">
-        Logs are stored in your own Supabase project and protected by row-level security — only your signed-in
-        account can read or delete them. New entries appear automatically as triggers happen.
+      <p className="text-[11px] text-muted">
+        Private to your account via Supabase RLS · new triggers appear automatically.
       </p>
 
       <ConfirmDialog

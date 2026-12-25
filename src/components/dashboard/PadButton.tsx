@@ -110,8 +110,8 @@ export const PadButton = memo(function PadButton({ command }: { command: Command
         </div>
       </button>
 
-      {/* Quick volume bar */}
-      <div className="flex items-center gap-2 border-t border-white/[0.05] px-4 py-2.5">
+      {/* Quick volume bar (calmer at rest, full contrast on hover/focus) */}
+      <div className="flex items-center gap-2 border-t border-white/[0.05] px-4 py-2.5 opacity-75 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
         <Volume2 className="h-3.5 w-3.5 shrink-0 text-muted" />
         <Fader
           value={volume}

@@ -151,9 +151,8 @@ export default function CommandsPage() {
         <div>
           <p className="label-caps text-volt">Deck Builder</p>
           <h1 className="mt-2 text-2xl font-bold tracking-[-0.02em] sm:text-[28px]">Command Manager</h1>
-          <p className="mt-2 max-w-xl text-[13px] leading-relaxed text-muted">
-            Every command is a chat trigger plus a sound. Upload audio into your private storage folder or
-            paste a direct link, then set its redeem cost, sound cooldown and per-viewer cooldown.
+          <p className="mt-1.5 text-[13px] text-muted">
+            Map each <span className="font-mono text-ink/85">!trigger</span> to a sound, optional point cost, and cooldowns.
           </p>
         </div>
         <button
@@ -396,10 +395,9 @@ export default function CommandsPage() {
       </section>
 
       {commands.length > 0 && (
-        <p className="flex items-center gap-2 text-[11px] leading-relaxed text-muted">
-          <Pause className="h-3 w-3 shrink-0 text-muted" />
-          Paused commands stay in your library but are hidden from the deck and ignored in chat. Deleting a
-          command removes its uploaded audio file too.
+        <p className="flex items-center gap-2 text-[11px] text-muted">
+          <Pause className="h-3 w-3 shrink-0" />
+          Paused commands stay saved but are hidden from the deck and chat. Deleting removes uploaded audio too.
         </p>
       )}
 
