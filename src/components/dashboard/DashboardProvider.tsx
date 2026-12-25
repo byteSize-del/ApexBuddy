@@ -22,7 +22,7 @@ import {
   renderBotTemplate,
   sendBotChatMessage,
 } from "@/lib/chat-bot";
-import { MUTE_STORAGE_KEY, SOUNDS_BUCKET } from "@/lib/constants";
+import { MUTE_STORAGE_KEY, SOUNDS_BUCKET, YT_SESSION_TTL_MS } from "@/lib/constants";
 import { CooldownLedger, type CooldownReservation } from "@/lib/cooldowns";
 import { POINTS_LIMITS, viewerKeyFor } from "@/lib/points";
 import { OVERLAY_EVENTS, overlayChannelName } from "@/lib/realtime";
@@ -55,7 +55,7 @@ import type {
   YouTubeSession,
 } from "@/lib/types";
 import { clamp, normalizeCategory, normalizeTrigger, parseChatTrigger, uid } from "@/lib/utils";
-import { fetchMyChannel, YouTubeAuthError } from "@/lib/youtube";
+import { fetchMyChannel, resetYouTubeDiscoveryCache, YouTubeAuthError } from "@/lib/youtube";
 import { fetchYouTubeSession, isYouTubeSessionFresh } from "@/lib/youtube-session";
 
 const FEED_LIMIT = 40;
@@ -135,8 +135,15 @@ export interface DashboardFeedContextValue {
   clearFeed: () => void;
 }
 
+export interface DashboardActionsContextValue {
+  triggerManual: (command: Command) => Promise<TriggerOutcome>;
+  updateCommand: (id: string, patch: Partial<CommandDraft>) => Promise<Command>;
+  preloadPad: (id: string, audioUrl: string) => void;
+}
+
 const DashboardContext = createContext<DashboardContextValue | null>(null);
 const DashboardFeedContext = createContext<DashboardFeedContextValue | null>(null);
+const DashboardActionsContext = createContext<DashboardActionsContextValue | null>(null);
 const CooldownDeadlinesContext = createContext<Record<string, number>>({});
 const CooldownClockContext = createContext<number>(0);
 
@@ -149,6 +156,13 @@ export function useDashboard(): DashboardContextValue {
 export function useDashboardFeed(): DashboardFeedContextValue {
   const ctx = useContext(DashboardFeedContext);
   if (!ctx) throw new Error("useDashboardFeed must be used inside <DashboardProvider>");
+  return ctx;
+}
+
+/** Stable command callbacks that do not change on volume drags, timer ticks, or listener state. */
+export function useDashboardActions(): DashboardActionsContextValue {
+  const ctx = useContext(DashboardActionsContext);
+  if (!ctx) throw new Error("useDashboardActions must be used inside <DashboardProvider>");
   return ctx;
 }
 
@@ -328,6 +342,7 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
   const persistVolumeTimer = useRef<number | null>(null);
   const pointsBroadcastTimer = useRef<number | null>(null);
   const linkedTokenRef = useRef<string | null>(null);
+  const nextAwardAtRef = useRef<Map<string, number>>(new Map());
 
   const getPlayer = useCallback((): SoundBoardPlayer => {
     if (!playerRef.current) playerRef.current = new SoundBoardPlayer();
@@ -486,11 +501,18 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
     };
   }, [applyCommands, applyProfile, getPlayer]);
 
-  /* ── Token freshness (re-evaluated every 30s + on API 401) ─────────────── */
+  /* ── Token freshness (single timeout scheduled for exact expiry) ───────── */
+  const ytSavedAt = ytSession?.savedAt ?? null;
   useEffect(() => {
-    const id = window.setInterval(() => setTokenTick((tick) => tick + 1), 30_000);
-    return () => window.clearInterval(id);
-  }, []);
+    if (!ytSavedAt || tokenRevoked) return;
+    const remainingMs = ytSavedAt + YT_SESSION_TTL_MS - Date.now();
+    if (remainingMs <= 0) {
+      setTokenTick((tick) => tick + 1);
+      return;
+    }
+    const id = window.setTimeout(() => setTokenTick((tick) => tick + 1), remainingMs + 250);
+    return () => window.clearTimeout(id);
+  }, [ytSavedAt, tokenRevoked]);
 
   const tokenState: TokenState = !ytSession
     ? "missing"
@@ -500,6 +522,7 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
   tokenFreshRef.current = tokenState === "fresh";
 
   const markTokenExpired = useCallback(() => {
+    resetYouTubeDiscoveryCache();
     setTokenRevoked(true);
   }, []);
 
@@ -652,10 +675,34 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
     };
   }, [profile?.overlay_key]);
 
-  /* ── Preload local audio whenever the deck changes ─────────────────────── */
+  /* ── Preload local monitor audio only when enabled URLs or mute change ─── */
+  const audioSignature = useMemo(
+    () =>
+      commands
+        .filter((c) => c.enabled && c.audio_url)
+        .map((c) => `${c.id}\u0000${c.audio_url}`)
+        .join("\n"),
+    [commands],
+  );
   useEffect(() => {
-    getPlayer().preload(commands.filter((c) => c.enabled).map((c) => ({ id: c.id, audio_url: c.audio_url })));
-  }, [commands, getPlayer]);
+    const items = audioSignature
+      ? audioSignature.split("\n").map((entry) => {
+          const sep = entry.indexOf("\u0000");
+          return { id: entry.slice(0, sep), audio_url: entry.slice(sep + 1) };
+        })
+      : [];
+    // When muted, skip network requests for local monitor audio; otherwise fetch metadata
+    // only and promote individual pads to eager buffering on hover/focus.
+    getPlayer().preload(items, muted ? "none" : "metadata");
+  }, [audioSignature, muted, getPlayer]);
+
+  const preloadPad = useCallback(
+    (id: string, audioUrl: string) => {
+      if (mutedRef.current || !audioUrl) return;
+      getPlayer().preloadOne(id, audioUrl);
+    },
+    [getPlayer],
+  );
 
   useEffect(() => {
     return () => {
@@ -778,6 +825,7 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
       if (!data) throw new Error("Could not save point settings.");
 
       const updated = data as Profile;
+      nextAwardAtRef.current.clear();
       applyProfile(updated);
       // Settings affect the overlay leaderboard (and config), so nudge it to refresh.
       void sendBroadcast(OVERLAY_EVENTS.CONFIG_CHANGED, { ts: Date.now() });
@@ -1114,30 +1162,40 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
       chatMessageCountRef.current += 1;
 
       void (async () => {
+        const trigger = parseChatTrigger(event.message);
+        const matchedPad = trigger ? commandsRef.current.find((c) => c.trigger === trigger && c.enabled) : undefined;
+        const needsFreshBalance = Boolean(matchedPad && (matchedPad.point_cost ?? 0) > 0);
+        const nowMs = Date.now();
+        const nextEligibleAt = nextAwardAtRef.current.get(viewerKey) ?? 0;
+
         let viewerBalance: number | null = null;
-        /* 1. Loyalty points: every chat message can earn (server-side rate limited).
-              Await it first so a brand-new viewer's starting balance exists before a
-              paid command tries to spend from it. */
-        try {
-          const supabase = getSupabaseBrowserClient();
-          const { data, error } = await supabase.rpc("award_chat_points", {
-            p_viewer_key: viewerKey,
-            p_display_name: viewer,
-          });
-          if (error) throw error;
-          const award = (data ?? null) as ChatAwardResult | null;
-          if (award && typeof award.points === "number") viewerBalance = award.points;
-          if (award && ((Number(award.awarded) || 0) > 0 || award.created)) notifyPointsChanged();
-        } catch (err) {
-          console.warn("[ApexBuddy] Could not award chat points:", err);
+        /* 1. Loyalty points: skip redundant Postgres RPCs during a viewer's active
+              earn cooldown unless they triggered a paid pad (which needs fresh balance). */
+        if (needsFreshBalance || nowMs >= nextEligibleAt) {
+          try {
+            const supabase = getSupabaseBrowserClient();
+            const { data, error } = await supabase.rpc("award_chat_points", {
+              p_viewer_key: viewerKey,
+              p_display_name: viewer,
+            });
+            if (error) throw error;
+            const award = (data ?? null) as ChatAwardResult | null;
+            if (award && typeof award.points === "number") viewerBalance = award.points;
+            const cooldownMs = Math.max(0, Number(profileRef.current?.points_chat_cooldown_sec ?? 30)) * 1000;
+            if (award && cooldownMs > 0) {
+              if (nextAwardAtRef.current.size > 1000) nextAwardAtRef.current.clear();
+              nextAwardAtRef.current.set(viewerKey, nowMs + cooldownMs);
+            }
+            if (award && ((Number(award.awarded) || 0) > 0 || award.created)) notifyPointsChanged();
+          } catch (err) {
+            console.warn("[ApexBuddy] Could not award chat points:", err);
+          }
         }
 
         /* 2. Command handling: soundboard pads first, then custom text commands. */
-        const trigger = parseChatTrigger(event.message);
         if (!trigger) return;
-        const cmd = commandsRef.current.find((c) => c.trigger === trigger && c.enabled);
-        if (cmd) {
-          void executeTrigger(cmd.id, {
+        if (matchedPad) {
+          void executeTrigger(matchedPad.id, {
             viewer,
             viewerKey,
             viewerBalance,
@@ -1191,11 +1249,12 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
     onChatMessage: handleChatMessage,
   });
 
-  /* ── Timed & chat-count auto-messages (runs only while live) ──────────── */
+  /* ── Timed & chat-count auto-messages (runs only while live with enabled timers) ── */
   const liveChatId = listener.status === "live" ? (listener.broadcast?.liveChatId ?? null) : null;
+  const hasEnabledTimers = useMemo(() => chatTimers.some((timer) => timer.enabled), [chatTimers]);
   useEffect(() => {
     liveChatIdRef.current = liveChatId;
-    if (!liveChatId) return;
+    if (!liveChatId || !hasEnabledTimers) return;
 
     const startedAt = Date.now();
     const startChatCount = chatMessageCountRef.current;
@@ -1230,7 +1289,7 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
     }, 15_000);
 
     return () => window.clearInterval(tick);
-  }, [bumpTimerSend, dispatchBotMessage, liveChatId]);
+  }, [bumpTimerSend, dispatchBotMessage, liveChatId, hasEnabledTimers]);
 
   const stopAll = useCallback(() => {
     getPlayer().stopAll();
@@ -1264,19 +1323,21 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
       const next = Math.round(clamp(Number(value), 0, 100));
       masterVolumeRef.current = next;
       setMasterVolumeState(next);
-      const current = profileRef.current;
-      if (current) applyProfile({ ...current, global_volume: next });
 
       if (persistVolumeTimer.current) window.clearTimeout(persistVolumeTimer.current);
       persistVolumeTimer.current = window.setTimeout(() => {
         const latest = profileRef.current;
         if (!latest) return;
+        const savedVolume = masterVolumeRef.current;
+        if (latest.global_volume !== savedVolume) {
+          applyProfile({ ...latest, global_volume: savedVolume });
+        }
         void (async () => {
           try {
             const supabase = getSupabaseBrowserClient();
             const { error } = await supabase
               .from("profiles")
-              .update({ global_volume: masterVolumeRef.current })
+              .update({ global_volume: savedVolume })
               .eq("id", latest.id);
             if (error) console.warn("[ApexBuddy] Could not save master volume:", error.message);
           } catch (err) {
@@ -1686,6 +1747,8 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
   );
 
   const signOut = useCallback(async () => {
+    resetYouTubeDiscoveryCache();
+    nextAwardAtRef.current.clear();
     try {
       await authSignOut();
     } catch (err) {
@@ -1802,19 +1865,26 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
     [feed, clearFeed],
   );
 
+  const actionsValue = useMemo<DashboardActionsContextValue>(
+    () => ({ triggerManual, updateCommand, preloadPad }),
+    [triggerManual, updateCommand, preloadPad],
+  );
+
   return (
     <DashboardContext.Provider value={value}>
-      <DashboardFeedContext.Provider value={feedValue}>
-        <CooldownDeadlinesContext.Provider value={cooldownUntil}>
-          <CooldownClockProvider
-            ledger={cooldownLedger}
-            cooldownUntil={cooldownUntil}
-            globalCooldownUntil={globalCooldownUntil}
-          >
-            {children}
-          </CooldownClockProvider>
-        </CooldownDeadlinesContext.Provider>
-      </DashboardFeedContext.Provider>
+      <DashboardActionsContext.Provider value={actionsValue}>
+        <DashboardFeedContext.Provider value={feedValue}>
+          <CooldownDeadlinesContext.Provider value={cooldownUntil}>
+            <CooldownClockProvider
+              ledger={cooldownLedger}
+              cooldownUntil={cooldownUntil}
+              globalCooldownUntil={globalCooldownUntil}
+            >
+              {children}
+            </CooldownClockProvider>
+          </CooldownDeadlinesContext.Provider>
+        </DashboardFeedContext.Provider>
+      </DashboardActionsContext.Provider>
     </DashboardContext.Provider>
   );
 }

@@ -47,30 +47,29 @@ type RetryWake = "online" | "elapsed" | "inactive";
  * back online (so recovery is instant instead of waiting up to 30s) or if the
  * listener was stopped.
  */
-function waitForRetry(ms: number, isActive: () => boolean): Promise<RetryWake> {
+function waitForRetry(ms: number, signal: AbortSignal): Promise<RetryWake> {
   return new Promise((resolve) => {
-    if (!isActive()) {
+    if (signal.aborted) {
       resolve("inactive");
       return;
     }
     let settled = false;
-    let poll = 0;
-    let timer = 0;
     const finish = (reason: RetryWake) => {
       if (settled) return;
       settled = true;
       window.clearTimeout(timer);
-      window.clearInterval(poll);
+      signal.removeEventListener("abort", onAbort);
       window.removeEventListener("online", onOnline);
       resolve(reason);
     };
     function onOnline() {
       finish("online");
     }
-    timer = window.setTimeout(() => finish("elapsed"), ms);
-    poll = window.setInterval(() => {
-      if (!isActive()) finish("inactive");
-    }, 250);
+    function onAbort() {
+      finish("inactive");
+    }
+    const timer = window.setTimeout(() => finish("elapsed"), ms);
+    signal.addEventListener("abort", onAbort, { once: true });
     window.addEventListener("online", onOnline);
   });
 }
@@ -97,6 +96,7 @@ export function useYouTubeListener({
   const [error, setError] = useState<string | null>(null);
 
   const runIdRef = useRef(0);
+  const abortControllerRef = useRef<AbortController | null>(null);
   const sessionRef = useRef(session);
   const freshRef = useRef(fresh);
   const onTokenExpiredRef = useRef(onTokenExpired);
@@ -118,15 +118,22 @@ export function useYouTubeListener({
   useEffect(() => {
     return () => {
       runIdRef.current += 1;
+      abortControllerRef.current?.abort();
     };
   }, []);
 
   const runListener = useCallback(
-    async (runId: number, targetMode: "auto" | "manual", manualVideoId: string | null) => {
-      const active = () => runIdRef.current === runId;
+    async (
+      runId: number,
+      targetMode: "auto" | "manual",
+      manualVideoId: string | null,
+      signal: AbortSignal,
+    ) => {
+      const active = () => runIdRef.current === runId && !signal.aborted;
 
       const stopWithError = (message: string) => {
         runIdRef.current += 1;
+        abortControllerRef.current?.abort();
         setError(message);
         setStatus("error");
         setBroadcast(null);
@@ -135,6 +142,7 @@ export function useYouTubeListener({
 
       const failAuth = () => {
         runIdRef.current += 1;
+        abortControllerRef.current?.abort();
         onTokenExpiredRef.current();
         setError("YouTube access expired. Reconnect YouTube to keep listening.");
         setStatus("auth");
@@ -144,6 +152,7 @@ export function useYouTubeListener({
 
       let backoff = 3000;
       let searchAnnounced = false;
+      let searchAttempt = 0;
 
       while (active()) {
         const current = sessionRef.current;
@@ -166,7 +175,12 @@ export function useYouTubeListener({
               searchAnnounced = true;
             }
             while (active() && !target) {
-              const found = await fetchActiveBroadcast();
+              // Throttle the uploads-playlist fallback to every 3rd offline poll (immediately on first check)
+              // to cut idle YouTube API requests and relay rate-limit RPCs by ~45%.
+              const found = await fetchActiveBroadcast({
+                includeUploadsFallback: searchAttempt === 0 || searchAttempt % 3 === 0,
+              });
+              searchAttempt += 1;
               if (found) {
                 target = found;
                 break;
@@ -175,7 +189,7 @@ export function useYouTubeListener({
               setStatus("searching");
               setError(null);
               setBroadcast(null);
-              await cancellableSleep(SEARCH_INTERVAL_MS, active);
+              await cancellableSleep(SEARCH_INTERVAL_MS, active, signal);
             }
           }
 
@@ -224,7 +238,7 @@ export function useYouTubeListener({
               }
             }
 
-            await cancellableSleep(page.pollingIntervalMillis, active);
+            await cancellableSleep(page.pollingIntervalMillis, active, signal);
           }
           return;
         } catch (err) {
@@ -255,9 +269,10 @@ export function useYouTubeListener({
               }
               // Auto mode: the broadcast ended — go back to searching for the next one.
               searchAnnounced = false;
+              searchAttempt = 0;
               setStatus("searching");
               setError(null);
-              await cancellableSleep(4000, active);
+              await cancellableSleep(4000, active, signal);
               continue;
             }
           }
@@ -266,11 +281,12 @@ export function useYouTubeListener({
           setStatus("error");
           setError(err instanceof Error ? err.message : "YouTube listener error. Retrying automatically…");
           setBroadcast(null);
-          const wake = await waitForRetry(backoff, active);
+          const wake = await waitForRetry(backoff, signal);
           if (!active()) return;
           // A fresh "online" event means the connection just returned — retry now from the short delay.
           backoff = wake === "online" ? 3000 : Math.min(backoff * 2, 30_000);
           searchAnnounced = false;
+          searchAttempt = 0;
         }
       }
     },
@@ -289,13 +305,16 @@ export function useYouTubeListener({
         return;
       }
       runIdRef.current += 1;
+      abortControllerRef.current?.abort();
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
       const runId = runIdRef.current;
       setMode(nextMode);
       setRunning(true);
       setError(null);
       setBroadcast(null);
       setStatus(nextMode === "manual" ? "connecting" : "searching");
-      void runListener(runId, nextMode, videoId);
+      void runListener(runId, nextMode, videoId, controller.signal);
     },
     [runListener],
   );
@@ -317,6 +336,8 @@ export function useYouTubeListener({
 
   const stop = useCallback(() => {
     runIdRef.current += 1;
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
     setRunning(false);
     setStatus("idle");
     setBroadcast(null);

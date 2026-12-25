@@ -293,7 +293,10 @@ async function findLiveViaUploadsPlaylist(): Promise<ActiveBroadcast | null> {
  *   2. `broadcastStatus=upcoming` (only items already in live / liveStarting / testing)
  *   3. Channel uploads playlist → `videos.list` (catches instant/mobile streams)
  */
-export async function fetchActiveBroadcast(): Promise<ActiveBroadcast | null> {
+export async function fetchActiveBroadcast(options?: {
+  includeUploadsFallback?: boolean;
+}): Promise<ActiveBroadcast | null> {
+  const includeUploadsFallback = options?.includeUploadsFallback ?? true;
   let primaryError: unknown = null;
 
   try {
@@ -317,12 +320,14 @@ export async function fetchActiveBroadcast(): Promise<ActiveBroadcast | null> {
     primaryError = err;
   }
 
-  try {
-    const viaUploads = await findLiveViaUploadsPlaylist();
-    if (viaUploads) return viaUploads;
-  } catch (err) {
-    if (err instanceof YouTubeAuthError) throw err;
-    if (!primaryError) primaryError = err;
+  if (includeUploadsFallback || primaryError) {
+    try {
+      const viaUploads = await findLiveViaUploadsPlaylist();
+      if (viaUploads) return viaUploads;
+    } catch (err) {
+      if (err instanceof YouTubeAuthError) throw err;
+      if (!primaryError) primaryError = err;
+    }
   }
 
   if (primaryError) throw primaryError;
@@ -448,8 +453,27 @@ export function extractVideoId(raw: string): string | null {
   }
 }
 
-/** Cancellable sleep used by listener loops: resolves early if `isActive()` turns false. */
-export async function cancellableSleep(ms: number, isActive: () => boolean): Promise<void> {
+/** Cancellable sleep used by listener loops: resolves immediately when aborted or stopped. */
+export async function cancellableSleep(
+  ms: number,
+  isActive: () => boolean,
+  signal?: AbortSignal,
+): Promise<void> {
+  if (signal) {
+    if (!isActive() || signal.aborted || ms <= 0) return;
+    await new Promise<void>((resolve) => {
+      const onAbort = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      const timer = setTimeout(() => {
+        signal.removeEventListener("abort", onAbort);
+        resolve();
+      }, ms);
+      signal.addEventListener("abort", onAbort, { once: true });
+    });
+    return;
+  }
   const step = 250;
   let remaining = ms;
   while (remaining > 0 && isActive()) {

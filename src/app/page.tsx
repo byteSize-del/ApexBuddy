@@ -427,8 +427,8 @@ export default async function LandingPage({ searchParams }: LandingProps) {
       {/* ── FINAL CTA ───────────────────────────────────────────────────── */}
       <section id="start" className="mx-auto w-full max-w-6xl scroll-mt-8 px-5 py-20 sm:px-8 lg:py-28">
         <div className="relative overflow-hidden rounded-[28px] border border-volt/25 bg-[linear-gradient(135deg,#171a1f_0%,#101215_55%,#16130b_100%)] px-6 py-12 sm:px-12 sm:py-16">
-          <div className="pointer-events-none absolute -right-24 -top-28 h-80 w-80 rounded-full bg-volt/20 blur-3xl" />
-          <div className="pointer-events-none absolute -bottom-32 left-1/4 h-72 w-72 rounded-full bg-mint/10 blur-3xl" />
+          <div className="pointer-events-none absolute -right-24 -top-28 h-96 w-96 rounded-full bg-[radial-gradient(circle,rgba(255,176,0,0.22)_0%,transparent_68%)]" />
+          <div className="pointer-events-none absolute -bottom-32 left-1/4 h-80 w-80 rounded-full bg-[radial-gradient(circle,rgba(0,229,160,0.12)_0%,transparent_68%)]" />
           <div className="relative flex flex-col items-start justify-between gap-8 lg:flex-row lg:items-center">
             <div className="max-w-2xl">
               <p className="label-caps text-volt">Ready when you are</p>

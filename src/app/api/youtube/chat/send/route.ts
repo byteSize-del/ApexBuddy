@@ -42,6 +42,25 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  // Authenticate before reading/parsing the request body so unauthenticated spam never buffers JSON.
+  const { user: authedUser } = await getAuthenticatedUser(supabaseContext);
+  if (!authedUser) {
+    const response = NextResponse.json(
+      { error: { message: "Sign in to send chat messages.", errors: [{ reason: "authError" }] } },
+      { status: 401, headers: { "Cache-Control": "no-store", [REQUEST_ID_HEADER]: requestId } },
+    );
+    supabaseContext.applyCookies(response);
+    logRequest({
+      requestId,
+      method: request.method,
+      path: "/api/youtube/chat/send",
+      status: 401,
+      durationMs: Date.now() - startedAt,
+      errorCode: "unauthenticated",
+    });
+    return response;
+  }
+
   let parsedBody: { liveChatId?: unknown; message?: unknown } = {};
   try {
     const raw = (await request.json()) as unknown;
@@ -55,10 +74,7 @@ export async function POST(request: NextRequest) {
   const result = await handleYouTubeChatSend(
     { liveChatId: parsedBody.liveChatId, message: parsedBody.message },
     {
-      authenticate: async () => {
-        const { user } = await getAuthenticatedUser(supabaseContext);
-        return user ? { userId: user.id } : null;
-      },
+      authenticate: async () => ({ userId: authedUser.id }),
       checkRateLimit: async (): Promise<RateLimitDecision> => {
         try {
           const { data, error } = await supabaseContext.supabase.rpc("check_rate_limit", {

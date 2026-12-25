@@ -73,6 +73,8 @@ export function OverlayExperience() {
   const toastTimersRef = useRef<Map<string, number>>(new Map());
   const leaderboardTimerRef = useRef<number | null>(null);
   const leaderboardSeqRef = useRef(0);
+  const lastConfigLoadedAtRef = useRef(0);
+  const lastLeaderboardLoadedAtRef = useRef(0);
 
   const getPlayer = useCallback((): SoundBoardPlayer => {
     if (!playerRef.current) playerRef.current = new SoundBoardPlayer();
@@ -146,11 +148,13 @@ export function OverlayExperience() {
         commands: Array.isArray(raw.commands) ? raw.commands : [],
       };
       configRef.current = normalized;
+      lastConfigLoadedAtRef.current = Date.now();
       setConfigState("ready");
       getPlayer().preload(
         normalized.commands
           .filter((command) => command.enabled !== false)
           .map((command) => ({ id: command.id, audio_url: command.audio_url })),
+        "auto",
       );
       return "ok";
     } catch (err) {
@@ -168,6 +172,7 @@ export function OverlayExperience() {
       const { data, error } = await supabase.rpc("get_overlay_leaderboard", { p_key: key });
       if (error) throw error;
       if (seq !== leaderboardSeqRef.current) return;
+      lastLeaderboardLoadedAtRef.current = Date.now();
       setLeaderboard(normalizeLeaderboard(data));
     } catch (err) {
       if (seq !== leaderboardSeqRef.current) return;
@@ -382,9 +387,11 @@ export function OverlayExperience() {
         live = status === "live";
         if (live) {
           lastLoggedError = "";
-          // Refresh config on every (re)connect so edits made while offline are picked up.
-          void loadConfig();
-          void loadLeaderboard();
+          // Refresh config on reconnect so edits made while offline are picked up,
+          // but skip duplicate fetches on the initial connect right after boot.
+          const now = Date.now();
+          if (now - lastConfigLoadedAtRef.current > 3000) void loadConfig();
+          if (now - lastLeaderboardLoadedAtRef.current > 3000) void loadLeaderboard();
         }
       },
       onError: (status, err) => {
@@ -450,7 +457,7 @@ function LeaderboardWidget({ leaderboard }: { leaderboard: OverlayLeaderboard })
   return (
     <div
       data-overlay-leaderboard
-      className="absolute right-5 top-5 w-[276px] max-w-[calc(100vw-2.5rem)] overflow-hidden rounded-2xl border border-[rgba(255,176,0,0.4)] bg-[rgba(11,12,14,0.92)] shadow-[0_24px_55px_-16px_rgba(0,0,0,0.95),0_0_38px_-14px_rgba(255,176,0,0.42)] backdrop-blur-sm"
+      className="absolute right-5 top-5 w-[276px] max-w-[calc(100vw-2.5rem)] overflow-hidden rounded-2xl border border-[rgba(255,176,0,0.4)] bg-[rgba(11,12,14,0.94)] shadow-[0_24px_55px_-16px_rgba(0,0,0,0.95),0_0_38px_-14px_rgba(255,176,0,0.42)]"
     >
       <div className="flex items-center justify-between gap-2 border-b border-[rgba(255,176,0,0.2)] px-4 py-2.5">
         <span className="flex items-center gap-2 font-mono text-[11px] font-bold uppercase tracking-[0.18em] text-volt">
@@ -504,7 +511,7 @@ function ToastPill({ toast }: { toast: ToastItem }) {
     <div
       data-toast-tone={toast.tone}
       className={cn(
-        "flex items-center gap-3.5 rounded-2xl border bg-[rgba(11,12,14,0.95)] px-5 py-3 shadow-[0_24px_55px_-16px_rgba(0,0,0,0.95),0_0_38px_-12px_rgba(255,176,0,0.5)] backdrop-blur-sm",
+        "flex items-center gap-3.5 rounded-2xl border bg-[rgba(11,12,14,0.96)] px-5 py-3 shadow-[0_24px_55px_-16px_rgba(0,0,0,0.95),0_0_38px_-12px_rgba(255,176,0,0.5)]",
         isTest || isBot
           ? "border-[rgba(0,229,160,0.6)]"
           : isDenied

@@ -105,24 +105,47 @@ export class SoundBoardPlayer {
   private elements = new Map<string, HTMLAudioElement>();
   private urls = new Map<string, string>();
   private pendingRetry: (() => void) | null = null;
-  private unlockBound = false;
+  private unlockHandler: (() => void) | null = null;
 
-  preload(items: Array<{ id: string; audio_url: string }>): void {
+  preload(
+    items: Array<{ id: string; audio_url: string }>,
+    mode: "auto" | "metadata" | "none" = "auto",
+  ): void {
     const alive = new Set(items.map((item) => item.id));
     for (const id of Array.from(this.elements.keys())) {
       if (!alive.has(id)) this.remove(id);
     }
+    if (mode === "none") return;
     for (const item of items) {
       if (!item.audio_url) continue;
-      if (this.urls.get(item.id) === item.audio_url && this.elements.has(item.id)) continue;
-      const previous = this.elements.get(item.id);
-      if (previous) this.detach(previous);
+      const existing = this.elements.get(item.id);
+      if (existing && this.urls.get(item.id) === item.audio_url) {
+        if (mode === "auto" && existing.preload !== "auto") existing.preload = "auto";
+        continue;
+      }
+      if (existing) this.detach(existing);
       const el = new Audio();
-      el.preload = "auto";
+      el.preload = mode;
       el.src = item.audio_url;
       this.elements.set(item.id, el);
       this.urls.set(item.id, item.audio_url);
     }
+  }
+
+  /** Promotes one sound to eager buffering (e.g. on pad hover/focus) without downloading the whole deck. */
+  preloadOne(id: string, url: string): void {
+    if (typeof window === "undefined" || !url) return;
+    const existing = this.elements.get(id);
+    if (existing && this.urls.get(id) === url) {
+      if (existing.preload !== "auto") existing.preload = "auto";
+      return;
+    }
+    if (existing) this.detach(existing);
+    const el = new Audio();
+    el.preload = "auto";
+    el.src = url;
+    this.elements.set(id, el);
+    this.urls.set(id, url);
   }
 
   remove(id: string): void {
@@ -167,6 +190,10 @@ export class SoundBoardPlayer {
 
   dispose(): void {
     this.stopAll();
+    if (this.unlockHandler && typeof window !== "undefined") {
+      window.removeEventListener("pointerdown", this.unlockHandler, true);
+      this.unlockHandler = null;
+    }
     for (const id of Array.from(this.elements.keys())) this.remove(id);
   }
 
@@ -202,16 +229,15 @@ export class SoundBoardPlayer {
 
   private armUnlock(retry: () => void): void {
     this.pendingRetry = retry;
-    if (this.unlockBound || typeof window === "undefined") return;
-    this.unlockBound = true;
-    window.addEventListener(
-      "pointerdown",
-      () => {
-        const pending = this.pendingRetry;
-        this.pendingRetry = null;
-        pending?.();
-      },
-      true,
-    );
+    if (this.unlockHandler || typeof window === "undefined") return;
+    const handler = () => {
+      const pending = this.pendingRetry;
+      this.pendingRetry = null;
+      window.removeEventListener("pointerdown", handler, true);
+      this.unlockHandler = null;
+      pending?.();
+    };
+    this.unlockHandler = handler;
+    window.addEventListener("pointerdown", handler, { capture: true, passive: true });
   }
 }

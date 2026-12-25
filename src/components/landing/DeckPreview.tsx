@@ -25,8 +25,8 @@ const CHAT = [
 export function DeckPreview() {
   return (
     <div className="relative mx-auto w-full max-w-[580px]" aria-hidden="true">
-      {/* ambient amber glow */}
-      <div className="absolute -inset-8 -z-10 rounded-[40px] bg-[radial-gradient(60%_60%_at_60%_35%,rgba(255,176,0,0.20),transparent_70%)] blur-2xl" />
+      {/* ambient amber glow (pure radial gradient avoids a GPU blur filter layer) */}
+      <div className="pointer-events-none absolute -inset-12 -z-10 rounded-[48px] bg-[radial-gradient(56%_56%_at_58%_38%,rgba(255,176,0,0.18),transparent_72%)]" />
 
       {/* console */}
       <div className="relative rounded-[26px] border border-line-strong bg-[linear-gradient(180deg,#171a1f_0%,#0f1114_100%)] p-4 shadow-[0_50px_90px_-40px_rgba(0,0,0,0.95),inset_0_1px_0_rgba(255,255,255,0.06)] sm:p-5">
@@ -188,7 +188,7 @@ export function DeckPreview() {
       </div>
 
       {/* floating sound toast — mirrors the real overlay toast */}
-      <div className="animate-fade-up absolute -bottom-7 right-1 flex items-center gap-3 rounded-2xl border border-volt/45 bg-[#0f1114]/95 px-3.5 py-2.5 shadow-[0_24px_50px_-18px_rgba(0,0,0,0.95),0_0_36px_-14px_rgba(255,176,0,0.65)] backdrop-blur sm:-right-5">
+      <div className="animate-fade-up absolute -bottom-7 right-1 flex items-center gap-3 rounded-2xl border border-volt/45 bg-[#0f1114]/96 px-3.5 py-2.5 shadow-[0_24px_50px_-18px_rgba(0,0,0,0.95),0_0_36px_-14px_rgba(255,176,0,0.65)] sm:-right-5">
         <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-volt text-obsidian">
           <Zap className="h-4 w-4" strokeWidth={2.6} />
         </span>

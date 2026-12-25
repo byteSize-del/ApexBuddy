@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import {
   AlertTriangle,
@@ -19,21 +20,33 @@ import {
   Tv,
   X,
 } from "lucide-react";
+import type { CommandDraftState, TimerDraftState } from "@/components/dashboard/BotModals";
 import { useDashboard } from "@/components/dashboard/DashboardProvider";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
-import { Modal } from "@/components/ui/Modal";
 import { Toggle } from "@/components/ui/Toggle";
 import {
   BOT_DEFAULTS,
   BOT_LIMITS,
   composeBotMessage,
-  REDEEM_TEMPLATE_PRESETS,
   renderBotTemplate,
+} from "@/lib/chat-bot";
+import {
+  REDEEM_TEMPLATE_PRESETS,
   TEXT_COMMAND_PRESETS,
   TIMER_PRESETS,
-} from "@/lib/chat-bot";
-import type { ChatCommand, ChatTimer, TimerTriggerMode } from "@/lib/types";
+} from "@/lib/chat-bot-presets";
+import type { ChatCommand, ChatTimer } from "@/lib/types";
 import { cn, normalizeTrigger } from "@/lib/utils";
+
+const loadBotModals = () => import("@/components/dashboard/BotModals");
+const ChatCommandModal = dynamic(() => loadBotModals().then((mod) => mod.ChatCommandModal), { ssr: false });
+const ChatTimerModal = dynamic(() => loadBotModals().then((mod) => mod.ChatTimerModal), { ssr: false });
+
+function prefetchBotModals(): void {
+  void loadBotModals().catch(() => {
+    /* ignore preload error; click will retry */
+  });
+}
 
 type BotTab = "templates" | "commands" | "timers";
 
@@ -59,9 +72,6 @@ const SAMPLE_REDEEM_VARS = {
 
 const INPUT_CLASS =
   "h-10 w-full rounded-xl border border-line bg-obsidian/70 px-3 text-sm text-ink placeholder:text-muted/75 focus:border-volt/60 focus:outline-none";
-
-const NUMBER_INPUT_CLASS =
-  "h-10 w-full rounded-xl border border-line bg-obsidian/70 pl-3 pr-12 font-mono text-sm font-semibold text-ink focus:border-volt/60 focus:outline-none";
 
 export default function ChatBotPage() {
   const {
@@ -206,8 +216,9 @@ export default function ChatBotPage() {
 
   /* ── Custom text commands modal state ─────────────────────────────────── */
   const [cmdModalOpen, setCmdModalOpen] = useState(false);
+  const [cmdModalMounted, setCmdModalMounted] = useState(false);
   const [editingCmd, setEditingCmd] = useState<ChatCommand | null>(null);
-  const [cmdDraft, setCmdDraft] = useState({
+  const [cmdDraft, setCmdDraft] = useState<CommandDraftState>({
     trigger: "!",
     response: "",
     cooldown_sec: 10,
@@ -238,6 +249,7 @@ export default function ChatBotPage() {
       post_to_chat: false,
       enabled: true,
     });
+    setCmdModalMounted(true);
     setCmdModalOpen(true);
   }
 
@@ -253,6 +265,7 @@ export default function ChatBotPage() {
       post_to_chat: cmd.post_to_chat,
       enabled: cmd.enabled,
     });
+    setCmdModalMounted(true);
     setCmdModalOpen(true);
   }
 
@@ -298,13 +311,14 @@ export default function ChatBotPage() {
 
   /* ── Timed messages modal state ───────────────────────────────────────── */
   const [timerModalOpen, setTimerModalOpen] = useState(false);
+  const [timerModalMounted, setTimerModalMounted] = useState(false);
   const [editingTimer, setEditingTimer] = useState<ChatTimer | null>(null);
-  const [timerDraft, setTimerDraft] = useState({
+  const [timerDraft, setTimerDraft] = useState<TimerDraftState>({
     name: "",
     message: "",
     interval_minutes: 10,
     min_chat_messages: 5,
-    trigger_mode: "and" as TimerTriggerMode,
+    trigger_mode: "and",
     post_to_overlay: true,
     post_to_chat: false,
     enabled: true,
@@ -327,6 +341,7 @@ export default function ChatBotPage() {
       post_to_chat: false,
       enabled: true,
     });
+    setTimerModalMounted(true);
     setTimerModalOpen(true);
   }
 
@@ -343,6 +358,7 @@ export default function ChatBotPage() {
       post_to_chat: timer.post_to_chat,
       enabled: timer.enabled,
     });
+    setTimerModalMounted(true);
     setTimerModalOpen(true);
   }
 
@@ -731,6 +747,8 @@ export default function ChatBotPage() {
             <button
               type="button"
               onClick={() => openNewCommand()}
+              onPointerEnter={prefetchBotModals}
+              onFocus={prefetchBotModals}
               className="inline-flex h-10 items-center gap-2 rounded-xl bg-volt px-4 text-sm font-bold text-obsidian transition hover:bg-volt-soft active:translate-y-px"
             >
               <Plus className="h-4 w-4" strokeWidth={2.5} />
@@ -750,6 +768,8 @@ export default function ChatBotPage() {
                     type="button"
                     disabled={exists}
                     onClick={() => openNewCommand(preset)}
+                    onPointerEnter={exists ? undefined : prefetchBotModals}
+                    onFocus={exists ? undefined : prefetchBotModals}
                     title={exists ? "Already added" : preset.response}
                     className={cn(
                       "inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 font-mono text-[11px] font-semibold transition",
@@ -809,6 +829,8 @@ export default function ChatBotPage() {
                     <button
                       type="button"
                       onClick={() => openEditCommand(cmd)}
+                      onPointerEnter={prefetchBotModals}
+                      onFocus={prefetchBotModals}
                       aria-label={`Edit ${cmd.trigger}`}
                       className="flex h-8 w-8 items-center justify-center rounded-lg border border-line bg-raised text-muted transition hover:border-line-strong hover:text-ink"
                     >
@@ -843,6 +865,8 @@ export default function ChatBotPage() {
             <button
               type="button"
               onClick={() => openNewTimer()}
+              onPointerEnter={prefetchBotModals}
+              onFocus={prefetchBotModals}
               className="inline-flex h-10 items-center gap-2 rounded-xl bg-volt px-4 text-sm font-bold text-obsidian transition hover:bg-volt-soft active:translate-y-px"
             >
               <Plus className="h-4 w-4" strokeWidth={2.5} />
@@ -859,6 +883,8 @@ export default function ChatBotPage() {
                   key={preset.name}
                   type="button"
                   onClick={() => openNewTimer(preset)}
+                  onPointerEnter={prefetchBotModals}
+                  onFocus={prefetchBotModals}
                   title={preset.message}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-1 text-xs font-medium text-ink transition hover:border-volt/50 hover:text-volt"
                 >
@@ -914,6 +940,8 @@ export default function ChatBotPage() {
                     <button
                       type="button"
                       onClick={() => openEditTimer(timer)}
+                      onPointerEnter={prefetchBotModals}
+                      onFocus={prefetchBotModals}
                       aria-label={`Edit ${timer.name || "timer"}`}
                       className="flex h-8 w-8 items-center justify-center rounded-lg border border-line bg-raised text-muted transition hover:border-line-strong hover:text-ink"
                     >
@@ -935,290 +963,31 @@ export default function ChatBotPage() {
         </section>
       )}
 
-      {/* ── Text Command Modal ──────────────────────────────────────────── */}
-      <Modal
-        open={cmdModalOpen}
-        onClose={() => !cmdBusy && setCmdModalOpen(false)}
-        title={editingCmd ? `Edit ${editingCmd.trigger}` : "New text command"}
-        description="Use {user}, {trigger}, {points}, {balance}, or {count} inside the reply."
-        busy={cmdBusy}
-        footer={
-          <>
-            <button
-              type="button"
-              onClick={() => setCmdModalOpen(false)}
-              disabled={cmdBusy}
-              className="inline-flex h-10 items-center justify-center rounded-xl border border-line-strong bg-raised px-4 text-sm font-semibold text-ink transition hover:border-muted/60 disabled:opacity-50"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              form="chat-command-form"
-              disabled={cmdBusy}
-              className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-volt px-4 text-sm font-bold text-obsidian transition hover:bg-volt-soft disabled:opacity-50"
-            >
-              {cmdBusy && <Loader2 className="h-4 w-4 animate-spin" />}
-              {editingCmd ? "Save changes" : "Create command"}
-            </button>
-          </>
-        }
-      >
-        <form id="chat-command-form" onSubmit={(e) => void handleSaveCommand(e)} className="space-y-4">
-          <div>
-            <label htmlFor="cc-trigger" className="label-caps mb-1.5 block">
-              Trigger
-            </label>
-            <input
-              id="cc-trigger"
-              value={cmdDraft.trigger}
-              onChange={(e) => setCmdDraft((d) => ({ ...d, trigger: e.target.value }))}
-              placeholder="!discord"
-              autoComplete="off"
-              className={cn(INPUT_CLASS, "font-mono")}
-            />
-          </div>
+      {cmdModalMounted && (
+        <ChatCommandModal
+          open={cmdModalOpen}
+          editingCmd={editingCmd}
+          draft={cmdDraft}
+          setDraft={setCmdDraft}
+          busy={cmdBusy}
+          error={cmdError}
+          onClose={() => !cmdBusy && setCmdModalOpen(false)}
+          onSubmit={(e) => void handleSaveCommand(e)}
+        />
+      )}
 
-          <div>
-            <div className="mb-1.5 flex items-center justify-between gap-2">
-              <label htmlFor="cc-response" className="label-caps">
-                Reply message
-              </label>
-              <span className="font-mono text-[10px] text-muted">
-                {cmdDraft.response.length}/{BOT_LIMITS.MAX_MESSAGE}
-              </span>
-            </div>
-            <textarea
-              id="cc-response"
-              rows={3}
-              value={cmdDraft.response}
-              onChange={(e) => setCmdDraft((d) => ({ ...d, response: e.target.value }))}
-              maxLength={BOT_LIMITS.MAX_MESSAGE}
-              placeholder="Join our Discord: https://discord.gg/..."
-              className="w-full rounded-xl border border-line bg-obsidian/70 px-3 py-2.5 text-sm text-ink placeholder:text-muted/75 focus:border-volt/60 focus:outline-none"
-            />
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label htmlFor="cc-cd" className="label-caps mb-1.5 block">
-                Global cooldown
-              </label>
-              <div className="relative">
-                <input
-                  id="cc-cd"
-                  type="number"
-                  min={0}
-                  max={BOT_LIMITS.MAX_COOLDOWN_SEC}
-                  value={cmdDraft.cooldown_sec}
-                  onChange={(e) => setCmdDraft((d) => ({ ...d, cooldown_sec: Number(e.target.value) || 0 }))}
-                  className={NUMBER_INPUT_CLASS}
-                />
-                <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 font-mono text-[11px] text-muted">
-                  sec
-                </span>
-              </div>
-            </div>
-            <div>
-              <label htmlFor="cc-user-cd" className="label-caps mb-1.5 block">
-                Per-user cooldown
-              </label>
-              <div className="relative">
-                <input
-                  id="cc-user-cd"
-                  type="number"
-                  min={0}
-                  max={BOT_LIMITS.MAX_COOLDOWN_SEC}
-                  value={cmdDraft.user_cooldown_sec}
-                  onChange={(e) => setCmdDraft((d) => ({ ...d, user_cooldown_sec: Number(e.target.value) || 0 }))}
-                  className={NUMBER_INPUT_CLASS}
-                />
-                <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 font-mono text-[11px] text-muted">
-                  sec
-                </span>
-              </div>
-            </div>
-          </div>
-
-          <div className="space-y-2.5 pt-1">
-            <SwitchRow
-              title="Show on OBS overlay"
-              description="Free (0 YouTube API units)."
-              checked={cmdDraft.post_to_overlay}
-              onChange={(next) => setCmdDraft((d) => ({ ...d, post_to_overlay: next }))}
-            />
-            <SwitchRow
-              title="Post in YouTube chat"
-              description="Uses 20 YouTube units/msg when master YT chat is on."
-              checked={cmdDraft.post_to_chat}
-              onChange={(next) => setCmdDraft((d) => ({ ...d, post_to_chat: next }))}
-            />
-          </div>
-
-          {cmdError && (
-            <p className="rounded-lg border border-crimson/35 bg-crimson/10 px-3 py-2 text-[12px] text-crimson">
-              {cmdError}
-            </p>
-          )}
-        </form>
-      </Modal>
-
-      {/* ── Timer Modal ─────────────────────────────────────────────────── */}
-      <Modal
-        open={timerModalOpen}
-        onClose={() => !timerBusy && setTimerModalOpen(false)}
-        title={editingTimer ? `Edit ${editingTimer.name || "timer"}` : "New timed message"}
-        description="Runs only while the YouTube Live Listener is active."
-        busy={timerBusy}
-        footer={
-          <>
-            <button
-              type="button"
-              onClick={() => setTimerModalOpen(false)}
-              disabled={timerBusy}
-              className="inline-flex h-10 items-center justify-center rounded-xl border border-line-strong bg-raised px-4 text-sm font-semibold text-ink transition hover:border-muted/60 disabled:opacity-50"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              form="chat-timer-form"
-              disabled={timerBusy}
-              className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-volt px-4 text-sm font-bold text-obsidian transition hover:bg-volt-soft disabled:opacity-50"
-            >
-              {timerBusy && <Loader2 className="h-4 w-4 animate-spin" />}
-              {editingTimer ? "Save changes" : "Create timer"}
-            </button>
-          </>
-        }
-      >
-        <form id="chat-timer-form" onSubmit={(e) => void handleSaveTimer(e)} className="space-y-4">
-          <div>
-            <label htmlFor="ct-name" className="label-caps mb-1.5 block">
-              Name
-            </label>
-            <input
-              id="ct-name"
-              value={timerDraft.name}
-              onChange={(e) => setTimerDraft((d) => ({ ...d, name: e.target.value }))}
-              maxLength={BOT_LIMITS.MAX_TIMER_NAME}
-              placeholder="Discord reminder"
-              className={INPUT_CLASS}
-            />
-          </div>
-
-          <div>
-            <div className="mb-1.5 flex items-center justify-between gap-2">
-              <label htmlFor="ct-message" className="label-caps">
-                Message
-              </label>
-              <span className="font-mono text-[10px] text-muted">
-                {timerDraft.message.length}/{BOT_LIMITS.MAX_MESSAGE}
-              </span>
-            </div>
-            <textarea
-              id="ct-message"
-              rows={3}
-              value={timerDraft.message}
-              onChange={(e) => setTimerDraft((d) => ({ ...d, message: e.target.value }))}
-              maxLength={BOT_LIMITS.MAX_MESSAGE}
-              placeholder="Hanging out? Join our Discord!"
-              className="w-full rounded-xl border border-line bg-obsidian/70 px-3 py-2.5 text-sm text-ink placeholder:text-muted/75 focus:border-volt/60 focus:outline-none"
-            />
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label htmlFor="ct-interval" className="label-caps mb-1.5 block">
-                Every
-              </label>
-              <div className="relative">
-                <input
-                  id="ct-interval"
-                  type="number"
-                  min={BOT_LIMITS.MIN_INTERVAL_MINUTES}
-                  max={BOT_LIMITS.MAX_INTERVAL_MINUTES}
-                  value={timerDraft.interval_minutes}
-                  onChange={(e) => setTimerDraft((d) => ({ ...d, interval_minutes: Number(e.target.value) || 1 }))}
-                  className={NUMBER_INPUT_CLASS}
-                />
-                <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 font-mono text-[11px] text-muted">
-                  min
-                </span>
-              </div>
-            </div>
-            <div>
-              <label htmlFor="ct-chats" className="label-caps mb-1.5 block">
-                Min chat lines
-              </label>
-              <div className="relative">
-                <input
-                  id="ct-chats"
-                  type="number"
-                  min={0}
-                  max={BOT_LIMITS.MAX_MIN_CHATS}
-                  value={timerDraft.min_chat_messages}
-                  onChange={(e) => setTimerDraft((d) => ({ ...d, min_chat_messages: Number(e.target.value) || 0 }))}
-                  className={NUMBER_INPUT_CLASS}
-                />
-                <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 font-mono text-[11px] text-muted">
-                  msg
-                </span>
-              </div>
-            </div>
-          </div>
-
-          <div>
-            <p className="label-caps mb-1.5">Trigger mode</p>
-            <div className="grid grid-cols-2 gap-2">
-              {(
-                [
-                  { id: "and", title: "AND (recommended)", desc: "Both time & chat count met" },
-                  { id: "or", title: "OR", desc: "Whichever comes first" },
-                ] as const
-              ).map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => setTimerDraft((d) => ({ ...d, trigger_mode: opt.id }))}
-                  className={cn(
-                    "rounded-xl border px-3 py-2.5 text-left transition",
-                    timerDraft.trigger_mode === opt.id
-                      ? "border-volt/50 bg-volt/10"
-                      : "border-line bg-obsidian/50 hover:border-line-strong",
-                  )}
-                >
-                  <p className={cn("font-mono text-[11px] font-bold", timerDraft.trigger_mode === opt.id ? "text-volt" : "text-ink")}>
-                    {opt.title}
-                  </p>
-                  <p className="mt-0.5 text-[11px] text-muted">{opt.desc}</p>
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="space-y-2.5 pt-1">
-            <SwitchRow
-              title="Show on OBS overlay"
-              description="Free (0 YouTube API units)."
-              checked={timerDraft.post_to_overlay}
-              onChange={(next) => setTimerDraft((d) => ({ ...d, post_to_overlay: next }))}
-            />
-            <SwitchRow
-              title="Post in YouTube chat"
-              description="Uses 20 YouTube units/msg when master YT chat is on."
-              checked={timerDraft.post_to_chat}
-              onChange={(next) => setTimerDraft((d) => ({ ...d, post_to_chat: next }))}
-            />
-          </div>
-
-          {timerError && (
-            <p className="rounded-lg border border-crimson/35 bg-crimson/10 px-3 py-2 text-[12px] text-crimson">
-              {timerError}
-            </p>
-          )}
-        </form>
-      </Modal>
+      {timerModalMounted && (
+        <ChatTimerModal
+          open={timerModalOpen}
+          editingTimer={editingTimer}
+          draft={timerDraft}
+          setDraft={setTimerDraft}
+          busy={timerBusy}
+          error={timerError}
+          onClose={() => !timerBusy && setTimerModalOpen(false)}
+          onSubmit={(e) => void handleSaveTimer(e)}
+        />
+      )}
 
       <ConfirmDialog
         open={deleteCmdTarget !== null}

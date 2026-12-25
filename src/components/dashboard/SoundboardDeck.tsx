@@ -199,7 +199,7 @@ function EmptyDeck() {
   return (
     <div className="px-6 py-14 text-center sm:py-16">
       <div className="relative mx-auto flex h-16 w-16 items-center justify-center">
-        <span className="absolute inset-0 rounded-2xl bg-volt/10 blur-xl" />
+        <span className="absolute inset-0 rounded-2xl bg-[radial-gradient(circle,rgba(255,176,0,0.18)_0%,transparent_72%)]" />
         <span className="relative flex h-14 w-14 items-center justify-center rounded-2xl border border-volt/30 bg-surface text-volt shadow-[0_4px_0_0_#060708]">
           <Plus className="h-6 w-6" strokeWidth={2.4} />
         </span>

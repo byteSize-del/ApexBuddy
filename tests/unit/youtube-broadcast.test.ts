@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fetchActiveBroadcast, resetYouTubeDiscoveryCache, YouTubeAuthError } from "@/lib/youtube";
+import { cancellableSleep, fetchActiveBroadcast, resetYouTubeDiscoveryCache, YouTubeAuthError } from "@/lib/youtube";
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -186,5 +186,22 @@ describe("fetchActiveBroadcast", () => {
       );
 
     expect(await fetchActiveBroadcast()).toBeNull();
+  });
+
+  it("skips the uploads fallback when includeUploadsFallback is false and broadcasts succeeded empty", async () => {
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({ items: [] }))
+      .mockResolvedValueOnce(jsonResponse({ items: [] }));
+
+    expect(await fetchActiveBroadcast({ includeUploadsFallback: false })).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("cancels cancellableSleep immediately when AbortSignal aborts", async () => {
+    const controller = new AbortController();
+    const start = Date.now();
+    setTimeout(() => controller.abort(), 10);
+    await cancellableSleep(30_000, () => true, controller.signal);
+    expect(Date.now() - start).toBeLessThan(2000);
   });
 });

@@ -7,13 +7,13 @@ import { categoryMeta } from "@/lib/constants";
 import { formatPoints } from "@/lib/points";
 import type { Command } from "@/lib/types";
 import { cn, formatCountdown } from "@/lib/utils";
-import { useCooldownDeadlines, useCooldownNow, useDashboard } from "./DashboardProvider";
+import { useCooldownDeadlines, useCooldownNow, useDashboardActions } from "./DashboardProvider";
 
 const COOLDOWN_RING_LENGTH = 2 * Math.PI * 9;
 
 /** Tactile soundboard key: depresses on press, shows cooldown ring + quick volume fader. */
 export const PadButton = memo(function PadButton({ command }: { command: Command }) {
-  const { triggerManual, updateCommand } = useDashboard();
+  const { triggerManual, updateCommand, preloadPad } = useDashboardActions();
 
   const [pressed, setPressed] = useState(false);
   const [volume, setVolume] = useState(command.volume);
@@ -63,6 +63,8 @@ export const PadButton = memo(function PadButton({ command }: { command: Command
       <button
         type="button"
         onClick={handlePlay}
+        onPointerEnter={() => preloadPad(command.id, command.audio_url)}
+        onFocus={() => preloadPad(command.id, command.audio_url)}
         onPointerDown={() => setPressed(true)}
         onPointerUp={() => {
           if (pressTimer.current) window.clearTimeout(pressTimer.current);

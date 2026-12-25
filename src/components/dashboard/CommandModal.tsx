@@ -774,13 +774,30 @@ function AudioPreview({ url }: { url: string }) {
     setFailed(false);
     const audio = audioRef.current;
     audioRef.current = null;
-    audio?.pause();
+    if (audio) {
+      try {
+        audio.pause();
+        audio.removeAttribute("src");
+        audio.load();
+      } catch {
+        /* ignore */
+      }
+    }
   }, [url]);
 
   useEffect(() => {
     return () => {
-      audioRef.current?.pause();
+      const audio = audioRef.current;
       audioRef.current = null;
+      if (audio) {
+        try {
+          audio.pause();
+          audio.removeAttribute("src");
+          audio.load();
+        } catch {
+          /* ignore */
+        }
+      }
     };
   }, []);
 

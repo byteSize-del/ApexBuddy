@@ -47,8 +47,31 @@ export function ListenerCard() {
   useEffect(() => {
     if (!hasFeed) return;
     setNowMs(Date.now());
-    const id = window.setInterval(() => setNowMs(Date.now()), 10_000);
-    return () => window.clearInterval(id);
+    let id: number | null = null;
+    const start = () => {
+      if (id !== null || document.visibilityState === "hidden") return;
+      id = window.setInterval(() => setNowMs(Date.now()), 10_000);
+    };
+    const stop = () => {
+      if (id !== null) {
+        window.clearInterval(id);
+        id = null;
+      }
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        setNowMs(Date.now());
+        start();
+      } else {
+        stop();
+      }
+    };
+    start();
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      stop();
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, [hasFeed]);
 
   const { running, status, mode, broadcast, error } = listener;

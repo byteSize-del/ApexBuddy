@@ -4,11 +4,13 @@ import {
   BOT_LIMITS,
   composeBotMessage,
   isTimerDue,
-  REDEEM_TEMPLATE_PRESETS,
   renderBotTemplate,
+} from "@/lib/chat-bot";
+import {
+  REDEEM_TEMPLATE_PRESETS,
   TEXT_COMMAND_PRESETS,
   TIMER_PRESETS,
-} from "@/lib/chat-bot";
+} from "@/lib/chat-bot-presets";
 
 describe("renderBotTemplate", () => {
   it("replaces known placeholders case-insensitively and leaves unknown ones intact", () => {
