@@ -276,4 +276,27 @@ test.describe("Dashboard flows (mocked Supabase)", () => {
       formatNumber(mockViewerTotals().total_points + 250),
     );
   });
+
+  test("chat bot page supports starter presets for text commands and timed messages", async ({ page }) => {
+    await page.goto("/dashboard/bot");
+    await expect(page.getByRole("heading", { name: "Messages & Timers" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Live preview" })).toBeVisible();
+    await expect(page.getByText(/\[ApexBuddy\] NightOwl redeemed !airhorn/)).toBeVisible();
+
+    await page.getByRole("tab", { name: /Text Commands/ }).click();
+    await page.getByRole("button", { name: "!discord" }).click();
+    await expect(page.getByRole("heading", { name: "New text command" })).toBeVisible();
+    await page.locator('button[form="chat-command-form"]').click();
+    await expect(page.getByRole("heading", { name: "New text command" })).toHaveCount(0);
+    await expect(page.getByRole("tab", { name: "Text Commands (1)" })).toBeVisible();
+    await expect(page.getByText("Join our Discord:", { exact: false }).first()).toBeVisible();
+
+    await page.getByRole("tab", { name: /Timed Messages/ }).click();
+    await page.getByRole("button", { name: "Discord reminder" }).click();
+    await expect(page.getByRole("heading", { name: "New timed message" })).toBeVisible();
+    await page.locator('button[form="chat-timer-form"]').click();
+    await expect(page.getByRole("heading", { name: "New timed message" })).toHaveCount(0);
+    await expect(page.getByRole("tab", { name: "Timed Messages (1)" })).toBeVisible();
+    await expect(page.getByText("10m AND 5 chats")).toBeVisible();
+  });
 });

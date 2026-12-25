@@ -110,7 +110,7 @@ async function ytFetch<T>(
   // Every YouTube Data API read goes through our same-origin relay
   // (/api/youtube/<endpoint>). The relay verifies the Supabase session, applies
   // a per-user rate limit, attaches the HttpOnly provider token and forwards
-  // the read-only GET to Google.
+  // the upstream GET to Google.
   let res: Response;
   try {
     res = await rawYtFetch(`${url.pathname}${url.search}`);

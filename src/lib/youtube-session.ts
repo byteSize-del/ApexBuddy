@@ -2,7 +2,7 @@ import type { YouTubeSession } from "./types";
 import { YT_SESSION_TTL_MS } from "./constants";
 
 /**
- * Client-side helpers for the read-only YouTube session. The provider token
+ * Client-side helpers for the YouTube session. The provider token
  * itself lives in an HttpOnly cookie on the server; the dashboard only asks
  * the session endpoint whether one is connected and how old it is.
  */

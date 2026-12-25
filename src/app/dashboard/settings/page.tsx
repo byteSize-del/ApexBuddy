@@ -200,7 +200,7 @@ export default function SettingsPage() {
                 </p>
                 <p className="mt-1 text-[12px] text-muted">
                   {tokenFresh
-                    ? "Read-only token stored in an HttpOnly cookie (~1 hr lifespan)."
+                    ? "Token stored in an HttpOnly cookie (~1 hr lifespan) for chat reading and optional replies."
                     : "Reconnect to detect your stream and read live chat."}
                 </p>
               </div>
@@ -215,7 +215,7 @@ export default function SettingsPage() {
               </button>
             </div>
             <p className="mt-2.5 font-mono text-[10px] leading-relaxed text-muted">
-              scope · youtube.readonly
+              scope · youtube.force-ssl
               {ytSession
                 ? ` · token stored ${new Date(ytSession.savedAt).toLocaleTimeString()} · HttpOnly cookie`
                 : " · no active token"}
@@ -275,7 +275,7 @@ export default function SettingsPage() {
               </span>
               <p className="mt-3 text-sm font-semibold text-ink">No channel linked yet</p>
               <p className="mx-auto mt-1 max-w-xs text-[12px] leading-relaxed text-muted">
-                Connect YouTube with the read-only scope and your channel name, avatar and subscriber count
+                Connect YouTube and your channel name, avatar and subscriber count
                 appear here automatically.
               </p>
             </div>

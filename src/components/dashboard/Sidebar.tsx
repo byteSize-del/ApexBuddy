@@ -8,6 +8,7 @@ import {
   LayoutDashboard,
   ListMusic,
   LogOut,
+  MessageSquare,
   MonitorPlay,
   ScrollText,
   Settings,
@@ -30,12 +31,13 @@ export interface NavItem {
 }
 
 export const NAV_ITEMS: NavItem[] = [
-  { href: "/dashboard", label: "Overview / Live Deck", shortLabel: "Live Deck", icon: LayoutDashboard, exact: true },
-  { href: "/dashboard/commands", label: "Commands", shortLabel: "Commands", icon: ListMusic },
+  { href: "/dashboard", label: "Overview / Live Deck", shortLabel: "Deck", icon: LayoutDashboard, exact: true },
+  { href: "/dashboard/commands", label: "Commands", shortLabel: "Pads", icon: ListMusic },
+  { href: "/dashboard/bot", label: "Chat Bot", shortLabel: "Bot", icon: MessageSquare },
   { href: "/dashboard/points", label: "Viewer Points", shortLabel: "Points", icon: Coins },
-  { href: "/dashboard/logs", label: "Activity Log", shortLabel: "Activity", icon: ScrollText },
-  { href: "/dashboard/overlay", label: "OBS Overlay Setup", shortLabel: "Overlay", icon: MonitorPlay },
-  { href: "/dashboard/settings", label: "Account Settings", shortLabel: "Settings", icon: Settings },
+  { href: "/dashboard/logs", label: "Activity Log", shortLabel: "Logs", icon: ScrollText },
+  { href: "/dashboard/overlay", label: "OBS Overlay Setup", shortLabel: "OBS", icon: MonitorPlay },
+  { href: "/dashboard/settings", label: "Account Settings", shortLabel: "More", icon: Settings },
 ];
 
 export function isNavActive(pathname: string, item: NavItem): boolean {
@@ -48,8 +50,8 @@ export function Sidebar({ hidden = false }: { hidden?: boolean }) {
   const { profile, user, broadcastStatus, signOut } = useDashboard();
   const overlayUrl = useOverlayUrl(profile?.overlay_key);
 
-  const workspace = NAV_ITEMS.slice(0, 5);
-  const system = NAV_ITEMS.slice(5);
+  const workspace = NAV_ITEMS.slice(0, 6);
+  const system = NAV_ITEMS.slice(6);
 
   const displayName = profile?.full_name || profile?.yt_channel_title || user?.email?.split("@")[0] || "Streamer";
   const email = profile?.email || user?.email || "";

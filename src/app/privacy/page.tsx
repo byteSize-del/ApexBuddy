@@ -47,8 +47,9 @@ export default function PrivacyPage() {
         </p>
         <p>
           We designed ApexBuddy to collect as little as possible. You sign in with Google only to prove who you
-          are and to read your own YouTube channel, livestream and live chat — never to post, modify or delete
-          anything. Our use of information received from Google APIs is limited as described in{" "}
+          are, read your own YouTube channel, livestream and live chat, and — only when you turn on the Chat Bot
+          in your dashboard — post your own plain-text replies, redemption notices or timed messages into your
+          live chat. Our use of information received from Google APIs is limited as described in{" "}
           <a href="#google-data">Section 03</a>.
         </p>
         <p>
@@ -66,10 +67,10 @@ export default function PrivacyPage() {
           email and name are stored on your ApexBuddy profile so the dashboard can show who is signed in.
         </p>
 
-        <h3>YouTube channel &amp; livestream data (read-only)</h3>
+        <h3>YouTube channel &amp; livestream data</h3>
         <p>
           With your permission we request the{" "}
-          <code>https://www.googleapis.com/auth/youtube.readonly</code> scope. Using the YouTube Data API v3, while
+          <code>https://www.googleapis.com/auth/youtube.force-ssl</code> scope. Using the YouTube Data API v3, while
           you use the Service, we read:
         </p>
         <ul>
@@ -87,8 +88,10 @@ export default function PrivacyPage() {
           </li>
         </ul>
         <p>
-          ApexBuddy never posts, edits, deletes or moderates YouTube content, and never accesses Gmail, Google
-          Drive, Contacts or any Google service you have not connected.
+          When you explicitly enable YouTube chat posting in your Chat Bot settings, ApexBuddy also sends your
+          configured plain-text redemption messages, text-command replies and timed messages to your active live
+          chat using your account. ApexBuddy never deletes or moderates YouTube content, and never accesses Gmail,
+          Google Drive, Contacts or any Google service you have not connected.
         </p>
 
         <h3>Content you create in ApexBuddy</h3>
@@ -174,13 +177,13 @@ export default function PrivacyPage() {
 
         <h3>Your Google OAuth token</h3>
         <p>
-          The read-only YouTube access token Google issues is stored in an <strong>HttpOnly</strong>,{" "}
+          The YouTube access token Google issues is stored in an <strong>HttpOnly</strong>,{" "}
           <strong>SameSite=Lax</strong> cookie (marked <strong>Secure</strong> on HTTPS) set by our auth
           callback. Browser JavaScript cannot read it, and it is never written to <code>sessionStorage</code>,{" "}
           <code>localStorage</code> or our database. When the dashboard needs channel, livestream or live-chat
-          data, it calls ApexBuddy&rsquo;s same-origin relay (<code>/api/youtube/*</code>). The relay verifies
+          data (or sends an enabled chat bot reply), it calls ApexBuddy&rsquo;s same-origin relay (<code>/api/youtube/*</code>). The relay verifies
           your Supabase session, applies a per-user rate limit, attaches the token on the server and forwards
-          only the read-only YouTube request; the token is never logged, echoed back or stored. The cookie is
+          only allowlisted YouTube API requests; the token and message contents are never logged, echoed back or stored. The cookie is
           deleted when you sign out, when Google rejects it as expired or revoked, or after about 55 minutes,
           whichever comes first.
         </p>
@@ -324,7 +327,7 @@ export default function PrivacyPage() {
             streamer or on account deletion.
           </li>
           <li>
-            <strong>Browser tokens:</strong> the read-only YouTube token cookie is{" "}
+            <strong>Browser tokens:</strong> the YouTube token cookie is{" "}
             <code>HttpOnly</code>, <code>Secure</code> on HTTPS and <code>SameSite=Lax</code>; it lasts until
             sign-out, until Google rejects the token, or for at most ~55 minutes.
           </li>
@@ -388,7 +391,7 @@ export default function PrivacyPage() {
             No service-role or secret keys in the browser; the app uses only the public anon key with RLS.
           </li>
           <li>
-            The read-only YouTube scope, short-lived token handling and a secret overlay key you can rotate at
+            Scoped YouTube OAuth, short-lived HttpOnly token handling and a secret overlay key you can rotate at
             any time.
           </li>
           <li>

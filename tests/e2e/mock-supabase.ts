@@ -58,6 +58,11 @@ export const MOCK_PROFILE = {
   points_starting_balance: 100,
   overlay_leaderboard_enabled: true,
   overlay_leaderboard_size: 5,
+  bot_chat_enabled: false,
+  bot_prefix: "[ApexBuddy]",
+  bot_redeem_template: "{user} redeemed {trigger} for {points} pts ({balance} left)",
+  bot_redeem_announce_chat: false,
+  bot_redeem_announce_overlay: true,
   created_at: "2026-01-01T00:00:00.000Z",
 };
 
@@ -199,6 +204,8 @@ export function mockViewerTotals() {
 interface MockState {
   profile: Record<string, unknown>;
   commands: Array<Record<string, unknown>>;
+  chatCommands: Array<Record<string, unknown>>;
+  chatTimers: Array<Record<string, unknown>>;
   viewers: MockViewer[];
   logs: MockLog[];
   logCounter: number;
@@ -208,6 +215,8 @@ function createState(): MockState {
   return {
     profile: { ...MOCK_PROFILE },
     commands: MOCK_COMMANDS.map((c) => ({ ...c })),
+    chatCommands: [],
+    chatTimers: [],
     viewers: MOCK_VIEWERS.map((v) => ({ ...v })),
     logs: MOCK_LOGS.map((log) => ({ ...log })),
     logCounter: 100,
@@ -473,6 +482,28 @@ function handleRpc(
       sendJson(res, 200, command.play_count);
       return;
     }
+    case "increment_chat_command_use": {
+      const commandId = String(body.p_command_id ?? "");
+      const command = state.chatCommands.find((c) => c.id === commandId);
+      if (!command) {
+        sendJson(res, 200, 1);
+        return;
+      }
+      command.use_count = Number(command.use_count) + 1;
+      sendJson(res, 200, command.use_count);
+      return;
+    }
+    case "increment_chat_timer_send": {
+      const timerId = String(body.p_timer_id ?? "");
+      const timer = state.chatTimers.find((t) => t.id === timerId);
+      if (!timer) {
+        sendJson(res, 200, 1);
+        return;
+      }
+      timer.send_count = Number(timer.send_count) + 1;
+      sendJson(res, 200, timer.send_count);
+      return;
+    }
     case "spend_viewer_points": {
       const viewerKey = String(body.p_viewer_key ?? "");
       const cost = Math.max(0, Math.round(Number(body.p_cost) || 0));
@@ -611,6 +642,12 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse, state: M
         case "commands":
           rows = state.commands as Row[];
           break;
+        case "chat_commands":
+          rows = state.chatCommands as Row[];
+          break;
+        case "chat_timers":
+          rows = state.chatTimers as Row[];
+          break;
         case "viewer_points":
           rows = state.viewers as unknown as Row[];
           break;
@@ -690,6 +727,46 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse, state: M
         return;
       }
 
+      if (table === "chat_commands") {
+        const created = items.map((item, index) => ({
+          id: `cc-new-${state.chatCommands.length + index + 1}`,
+          user_id: MOCK_USER_ID,
+          cooldown_sec: 5,
+          user_cooldown_sec: 0,
+          post_to_chat: false,
+          post_to_overlay: true,
+          enabled: true,
+          use_count: 0,
+          created_at: new Date().toISOString(),
+          ...item,
+        }));
+        state.chatCommands.push(...(created as Array<Record<string, unknown>>));
+        if (wantsRepresentation) sendJson(res, 201, wantsObject ? created[0] ?? null : created);
+        else sendEmpty(res, 201);
+        return;
+      }
+
+      if (table === "chat_timers") {
+        const created = items.map((item, index) => ({
+          id: `ct-new-${state.chatTimers.length + index + 1}`,
+          user_id: MOCK_USER_ID,
+          name: "",
+          interval_minutes: 10,
+          min_chat_messages: 5,
+          trigger_mode: "and",
+          post_to_chat: false,
+          post_to_overlay: true,
+          enabled: true,
+          send_count: 0,
+          created_at: new Date().toISOString(),
+          ...item,
+        }));
+        state.chatTimers.push(...(created as Array<Record<string, unknown>>));
+        if (wantsRepresentation) sendJson(res, 201, wantsObject ? created[0] ?? null : created);
+        else sendEmpty(res, 201);
+        return;
+      }
+
       if (table === "viewer_points") {
         const created = items.map((item, index) => ({
           user_id: MOCK_USER_ID,
@@ -733,6 +810,22 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse, state: M
           Object.assign(command, patch);
           updated = command;
         }
+      } else if (table === "chat_commands") {
+        const idFilter = params.get("id");
+        const id = idFilter?.startsWith("eq.") ? idFilter.slice(3) : null;
+        const cmd = state.chatCommands.find((c) => c.id === id);
+        if (cmd) {
+          Object.assign(cmd, patch);
+          updated = cmd;
+        }
+      } else if (table === "chat_timers") {
+        const idFilter = params.get("id");
+        const id = idFilter?.startsWith("eq.") ? idFilter.slice(3) : null;
+        const timer = state.chatTimers.find((t) => t.id === id);
+        if (timer) {
+          Object.assign(timer, patch);
+          updated = timer;
+        }
       } else if (table === "viewer_points") {
         const keyFilter = params.get("viewer_key");
         const key = keyFilter?.startsWith("eq.") ? keyFilter.slice(3) : null;
@@ -774,6 +867,18 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse, state: M
         const before = state.commands.length;
         state.commands = id ? state.commands.filter((c) => c.id !== id) : [];
         removed = before - state.commands.length;
+      } else if (table === "chat_commands") {
+        const idFilter = params.get("id");
+        const id = idFilter?.startsWith("eq.") ? idFilter.slice(3) : null;
+        const before = state.chatCommands.length;
+        state.chatCommands = id ? state.chatCommands.filter((c) => c.id !== id) : [];
+        removed = before - state.chatCommands.length;
+      } else if (table === "chat_timers") {
+        const idFilter = params.get("id");
+        const id = idFilter?.startsWith("eq.") ? idFilter.slice(3) : null;
+        const before = state.chatTimers.length;
+        state.chatTimers = id ? state.chatTimers.filter((t) => t.id !== id) : [];
+        removed = before - state.chatTimers.length;
       }
       if (String(req.headers.prefer ?? "").includes("return=representation")) sendJson(res, 200, []);
       else sendEmpty(res, 204);

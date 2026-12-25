@@ -3,12 +3,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import type { RealtimeChannel } from "@supabase/supabase-js";
-import { AudioLines, Coins, Square, Trophy, Zap } from "lucide-react";
+import { AudioLines, Coins, MessageSquare, Square, Trophy, Zap } from "lucide-react";
 import { effectiveVolume, getChimeUrl, SoundBoardPlayer } from "@/lib/audio";
 import { isValidOverlayKey, OVERLAY_EVENTS, overlayChannelName } from "@/lib/realtime";
 import { connectRelayChannel } from "@/lib/realtime-connection";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import type {
+  BotMessagePayload,
   OverlayConfig,
   OverlayLeaderboard,
   PlaySoundPayload,
@@ -19,7 +20,7 @@ import type {
 import { clamp, cn, uid } from "@/lib/utils";
 
 type ConfigState = "loading" | "ready" | "invalid";
-type ToastTone = "play" | "test" | "stop" | "denied";
+type ToastTone = "play" | "test" | "stop" | "denied" | "bot";
 
 interface ToastItem {
   id: string;
@@ -315,6 +316,25 @@ export function OverlayExperience() {
     [pushToast],
   );
 
+  const handleBotMessage = useCallback(
+    (payload: BotMessagePayload | null | undefined) => {
+      if (!payload || typeof payload !== "object") return;
+      const message = String(payload.message ?? "").trim().slice(0, 200);
+      if (!message) return;
+      const title = String(payload.title || "Chat Bot").slice(0, 40);
+      pushToast(
+        {
+          tone: "bot",
+          title,
+          subtitle: message,
+          viewer: payload.viewer ? String(payload.viewer).slice(0, 60) : undefined,
+        },
+        3600,
+      );
+    },
+    [pushToast],
+  );
+
   /* ── Realtime Broadcast subscription with automatic reconnection ───────── */
   useEffect(() => {
     if (!key) return;
@@ -349,6 +369,9 @@ export function OverlayExperience() {
           })
           .on("broadcast", { event: OVERLAY_EVENTS.POINTS_UPDATED }, () => {
             scheduleLeaderboardReload();
+          })
+          .on("broadcast", { event: OVERLAY_EVENTS.BOT_MESSAGE }, (message) => {
+            handleBotMessage((message.payload ?? undefined) as BotMessagePayload | undefined);
           });
         return next;
       },
@@ -387,7 +410,7 @@ export function OverlayExperience() {
       document.removeEventListener("visibilitychange", onVisibilityChange);
       relay.dispose();
     };
-  }, [key, handlePlay, handleStopAll, handleTest, handleDenied, loadConfig, loadLeaderboard, scheduleLeaderboardReload]);
+  }, [key, handlePlay, handleStopAll, handleTest, handleDenied, handleBotMessage, loadConfig, loadLeaderboard, scheduleLeaderboardReload]);
 
   /* ── Render ────────────────────────────────────────────────────────────── */
 
@@ -475,13 +498,14 @@ function ToastPill({ toast }: { toast: ToastItem }) {
   const isTest = toast.tone === "test";
   const isStop = toast.tone === "stop";
   const isDenied = toast.tone === "denied";
+  const isBot = toast.tone === "bot";
 
   return (
     <div
       data-toast-tone={toast.tone}
       className={cn(
         "flex items-center gap-3.5 rounded-2xl border bg-[rgba(11,12,14,0.95)] px-5 py-3 shadow-[0_24px_55px_-16px_rgba(0,0,0,0.95),0_0_38px_-12px_rgba(255,176,0,0.5)] backdrop-blur-sm",
-        isTest
+        isTest || isBot
           ? "border-[rgba(0,229,160,0.6)]"
           : isDenied
             ? "border-[rgba(255,77,94,0.7)]"
@@ -494,11 +518,17 @@ function ToastPill({ toast }: { toast: ToastItem }) {
       <span
         className={cn(
           "flex h-10 w-10 shrink-0 items-center justify-center rounded-xl",
-          isTest ? "bg-mint text-obsidian" : isStop || isDenied ? "bg-crimson text-[#1a0407]" : "bg-volt text-obsidian",
+          isTest || isBot
+            ? "bg-mint text-obsidian"
+            : isStop || isDenied
+              ? "bg-crimson text-[#1a0407]"
+              : "bg-volt text-obsidian",
         )}
       >
         {isTest ? (
           <AudioLines className="h-5 w-5" strokeWidth={2.6} />
+        ) : isBot ? (
+          <MessageSquare className="h-5 w-5" strokeWidth={2.4} />
         ) : isStop ? (
           <Square className="h-4 w-4" fill="currentColor" />
         ) : isDenied ? (
@@ -512,20 +542,23 @@ function ToastPill({ toast }: { toast: ToastItem }) {
         <div className="flex items-baseline gap-2.5">
           <span
             className={cn(
-              "font-mono text-[20px] font-bold tracking-tight",
-              isTest ? "text-mint" : isDenied ? "text-crimson" : isStop ? "text-ink" : "text-volt",
+              "font-mono font-bold tracking-tight",
+              isBot ? "text-[14px] uppercase tracking-[0.14em] text-mint" : "text-[20px]",
+              isTest ? "text-mint" : isDenied ? "text-crimson" : isStop ? "text-ink" : !isBot && "text-volt",
             )}
           >
             {toast.title}
           </span>
-          {toast.subtitle && (
+          {!isBot && toast.subtitle && (
             <span className="max-w-[340px] truncate text-[16px] font-medium text-[#F4F5F7]">
               {toast.subtitle}
             </span>
           )}
         </div>
-        <p className="mt-1 text-[13px] text-muted">
-          {isStop ? (
+        <p className={cn("mt-1 text-[13px]", isBot ? "max-w-[440px] text-[#F4F5F7]" : "text-muted")}>
+          {isBot ? (
+            toast.subtitle
+          ) : isStop ? (
             "Stop all received — playback reset."
           ) : isTest ? (
             "Test tone from ApexBuddy · overlay is live"

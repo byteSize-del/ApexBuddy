@@ -94,11 +94,11 @@ export default function CookiesPage() {
                 </td>
                 <td>ApexBuddy auth callback</td>
                 <td>
-                  Your read-only Google OAuth access token, stored as an <strong>HttpOnly</strong>,{" "}
+                  Your Google OAuth access token, stored as an <strong>HttpOnly</strong>,{" "}
                   <strong>SameSite=Lax</strong> cookie (also <strong>Secure</strong> on HTTPS). Page
                   JavaScript cannot read it. Only ApexBuddy&rsquo;s server-side YouTube relay uses it to
-                  make read-only YouTube API requests on your behalf; it is never logged or stored in the
-                  database.
+                  read YouTube data and send enabled chat bot replies on your behalf; it is never logged or
+                  stored in the database.
                 </td>
                 <td>
                   At most 55 minutes, refreshed when you reconnect YouTube; deleted on sign-out, when

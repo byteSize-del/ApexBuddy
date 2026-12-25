@@ -4,7 +4,7 @@ import { YT_COOKIE, YT_COOKIE_AT, YT_COOKIE_MAX_AGE_SEC } from "@/lib/constants"
 import { isHttpsRequestLike } from "@/lib/supabase/cookie-options";
 
 /**
- * Server-only helpers for the read-only YouTube provider token cookie.
+ * Server-only helpers for the YouTube provider token cookie.
  * The token stays HttpOnly so page scripts (and any XSS) can never read it.
  */
 export function youtubeCookieOptions(secure: boolean, maxAge: number): CookieOptions {

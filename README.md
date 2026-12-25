@@ -10,7 +10,7 @@ Built with **Next.js 15 (App Router) + TypeScript + Tailwind CSS v4 + Supabase**
 
 ## Highlights
 
-- **Google sign-in with `youtube.readonly`** — read-only YouTube access, auto-links channel name, avatar and subscriber count.
+- **Google sign-in with `youtube.force-ssl`** — auto-links channel name, avatar and subscriber count, reads live chat, and posts optional plain-text bot replies/timers when enabled.
 - **Auto-detect your livestream** — the open dashboard tab polls `liveBroadcasts.list(broadcastStatus=active, mine=true)` every 15s until it finds your live chat, then polls `liveChatMessages.list` respecting YouTube's `pollingIntervalMillis`.
 - **Manual video override** — auto-detect can't see your stream? Paste any YouTube live URL or 11-character video ID; ApexBuddy resolves its `activeLiveChatId` through `videos.list`.
 - **Tactile soundboard deck** — hardware-style pads with press animation, amber glow, category filters, quick volume faders, live cooldown rings and a scrolling trigger feed.
@@ -105,7 +105,8 @@ Apex-Buddy/
 │     ├─ 0001_init.sql             # Tables, indexes, trigger, RLS, RPCs, Storage bucket (idempotent)
 │     ├─ 0002_points.sql           # Viewer loyalty points: columns, viewer_points, RPCs, leaderboard (idempotent)
 │     ├─ 0003_cooldowns.sql        # Per-viewer cooldowns: commands.user_cooldown_sec + profiles.viewer_cooldown_sec (idempotent)
-│     └─ 0004_production_hardening.sql  # Relay rate limits, points stats RPC, log indexes, private Realtime policies (idempotent)
+│     ├─ 0004_production_hardening.sql  # Relay rate limits, points stats RPC, log indexes, private Realtime policies (idempotent)
+│     └─ 0005_chat_bot.sql         # Bot settings, reply_template, chat_commands, chat_timers, SECURITY INVOKER RPCs (idempotent)
 └─ src/
    ├─ middleware.ts                # Refreshes session; guards /dashboard/*
    ├─ app/
@@ -122,7 +123,8 @@ Apex-Buddy/
    │  ├─ auth/signout/route.ts     # POST: revokes Supabase session, clears auth + YouTube cookies
    │  ├─ api/health/route.ts       # Liveness probe (no dependencies)
    │  ├─ api/ready/route.ts        # Readiness probe (env + Supabase reachability)
-   │  ├─ api/youtube/[...path]/route.ts  # Only transport for YouTube Data API reads (auth + rate limit + breaker)
+   │  ├─ api/youtube/[...path]/route.ts  # Allowlisted YouTube Data API GET relay (auth + rate limit + breaker)
+   │  ├─ api/youtube/chat/send/route.ts  # POST liveChatMessages.insert relay for plain-text bot replies (20 req/min)
    │  ├─ api/youtube/session/route.ts    # GET status / DELETE clears the YouTube token cookies
    │  ├─ overlay/page.tsx          # /overlay?key=… (transparent OBS Browser Source)
    │  └─ dashboard/
@@ -131,6 +133,7 @@ Apex-Buddy/
    │     ├─ template.tsx           # CSS-only opacity fade-in on route change (disabled with reduced motion)
    │     ├─ page.tsx               # Overview / Live Deck (listener + soundboard)
    │     ├─ commands/page.tsx      # Command Manager (CRUD + upload/URL modal, redeem cost, cooldown & viewer cooldown)
+   │     ├─ bot/page.tsx           # Chat Bot: redemption templates, text commands, timed messages, starter presets
    │     ├─ points/page.tsx        # Viewer Points: stats, top viewers, balances, manual adjust (server-paginated)
    │     ├─ overlay/page.tsx       # OBS Overlay Setup (URL, key rotation, test, checklist)
    │     ├─ logs/page.tsx          # Searchable Activity Log
@@ -157,6 +160,7 @@ Apex-Buddy/
       ├─ audio.ts                  # effectiveVolume(), SoundBoardPlayer, synthesized test chime
       ├─ auth.ts                   # signInWithGoogle() (scopes + PKCE), signOut() via /auth/signout
       ├─ avatar.ts                 # Avatar URL normalization, metadata fallback, initials helper
+      ├─ chat-bot.ts               # Plain-text bot defaults, templates, timer rule engine & send endpoint wrapper
       ├─ constants.ts              # Bucket name, scope, cookie + limit constants
       ├─ cooldowns.ts              # Pure 4-layer cooldown ledger with reservation + rollback
       ├─ legal.ts                  # Policy registry, contact email, last-updated date, external links
@@ -222,7 +226,7 @@ Apex-Buddy/
      - Application privacy policy link: `https://<your-domain>/privacy`
      - Application Terms of Service link: `https://<your-domain>/terms`
      - Authorized domains: your production domain (e.g. `apexbuddy.vercel.app` or your custom domain). While developing in **Testing** mode you can leave the domain fields for later.
-   - **Scopes:** add `https://www.googleapis.com/auth/youtube.readonly` (it is requested by the app at sign-in too). You can leave the app in **Testing** publishing status while developing.
+   - **Scopes:** add `https://www.googleapis.com/auth/youtube.force-ssl` (it is requested by the app at sign-in too). You can leave the app in **Testing** publishing status while developing.
    - **Test users:** add every Google account that will sign in (including your own). While the app is unverified and in Testing mode, only these accounts can authorize it (up to 100).
    - **Before publishing:** set a real `NEXT_PUBLIC_CONTACT_EMAIL` (see [Environment variables](#environment-variables)) and re-read the [Legal & consent pages](#legal--consent-pages) checklist — Google checks that your privacy policy link works and explains how you use Google user data.
 4. **APIs & Services → Credentials → Create credentials → OAuth client ID**:
@@ -564,7 +568,7 @@ Public, server-rendered policy pages live at `/terms`, `/privacy`, `/cookies` an
    | Application privacy policy link | `https://<your-domain>/privacy` |
    | Application Terms of Service link | `https://<your-domain>/terms` |
    | Authorized domains | your deployed domain |
-   | Scopes | `https://www.googleapis.com/auth/youtube.readonly` |
+   | Scopes | `https://www.googleapis.com/auth/youtube.force-ssl` |
 
 ---
 
@@ -710,9 +714,9 @@ All scripts require Node 18+; backup/restore also require `openssl` (and Docker 
 
 ## Security notes
 
-- **OAuth:** Google sign-in is handled by Supabase Auth (PKCE). Only the read-only `youtube.readonly` scope is requested, with `access_type=offline`, `prompt=consent` and `include_granted_scopes=true` so you can reconnect cleanly when the hourly token expires.
-- **Provider token handling:** the server callback (`/auth/callback`) exchanges the code, then stores the Google `provider_token` in the **`ab_yt_token`** cookie with `HttpOnly`, `SameSite=Lax`, `Path=/`, `Secure` on HTTPS and `Max-Age=3300` (55 minutes), plus an `ab_yt_at` timestamp cookie. Browser JavaScript never sees the token. `/api/youtube/*` reads it server-side, attaches it to the read-only upstream GET and never logs, echoes or stores it. `GET /api/youtube/session` reports only `{ connected, savedAt }`; `DELETE /api/youtube/session` and `POST /auth/signout` clear both cookies. A `401` from Google also clears them so the dashboard prompts you to reconnect.
-- **YouTube relay (`/api/youtube/[...path]`):** the **only** transport for YouTube Data API reads. It accepts GET only, allowlists the four read-only endpoints (`channels`, `liveBroadcasts`, `videos`, `liveChat/messages`), requires a signed-in Supabase user, applies a per-user fixed-window rate limit (`check_rate_limit`, 240 req/min; fails open with a warning if migration 0004 is missing), uses an in-process circuit breaker (5 consecutive upstream failures → 503 + `Retry-After` for 30 s, then a single half-open probe) and a 20 s upstream timeout. It never accepts a destination URL or token from the client.
+- **OAuth:** Google sign-in is handled by Supabase Auth (PKCE). ApexBuddy requests the `youtube.force-ssl` scope (covering channel reads, live chat polling, and optional Chat Bot replies/timers sent via your own channel account), with `access_type=offline`, `prompt=consent` and `include_granted_scopes=true` so you can reconnect cleanly when the hourly token expires.
+- **Provider token handling:** the server callback (`/auth/callback`) exchanges the code, then stores the Google `provider_token` in the **`ab_yt_token`** cookie with `HttpOnly`, `SameSite=Lax`, `Path=/`, `Secure` on HTTPS and `Max-Age=3300` (55 minutes), plus an `ab_yt_at` timestamp cookie. Browser JavaScript never sees the token. `/api/youtube/*` reads it server-side, attaches it to upstream YouTube requests and never logs, echoes or stores it (or chat message contents). `GET /api/youtube/session` reports only `{ connected, savedAt }`; `DELETE /api/youtube/session` and `POST /auth/signout` clear both cookies. A `401` from Google also clears them so the dashboard prompts you to reconnect.
+- **YouTube relay (`/api/youtube/[...path]` + `/api/youtube/chat/send`):** the **only** transport for YouTube Data API calls. The GET relay allowlists five endpoints (`channels`, `liveBroadcasts`, `playlistItems`, `videos`, `liveChat/messages`), and `POST /api/youtube/chat/send` forwards `liveChatMessages.insert` (1–200 chars, 20 req/min rate limit). Both require a signed-in Supabase user, apply per-user fixed-window rate limits (`check_rate_limit`; fails open with a warning if migration 0004 is missing), share an in-process circuit breaker (5 consecutive upstream failures → 503 + `Retry-After` for 30 s, then a single half-open probe) and a 20 s upstream timeout. Neither accepts a destination URL or token from the client.
 - **Security headers:** `next.config.ts` sends a CSP (self + the configured Supabase origin + Google avatars from `googleusercontent.com` and `ggpht.com`; no `unsafe-eval` in production, `frame-ancestors 'none'`), HSTS, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` (so the overlay key never leaks in `Referer`), `X-Frame-Options: DENY`, `Cross-Origin-Opener-Policy` and a restrictive `Permissions-Policy`.
 - **No SQL from the client:** every query goes through the Supabase client under the signed-in user's JWT with RLS. The RPCs are narrowly scoped; `handle_new_user`, `increment_command_play`, `award_chat_points`, `spend_viewer_points`, `adjust_viewer_points`, `check_rate_limit` and `viewer_points_stats` are revoked from `public`/`anon`, and every function sets `search_path = ''` with schema-qualified names. Run `scripts/verify-sql-permissions.sql` in the SQL Editor after migrating to confirm.
 - **Overlay RPCs:** `get_overlay_config` and `get_overlay_leaderboard` only accept the secret UUID and never return emails, user ids, viewer keys or tokens. The leaderboard exposes only display names, balances and ranks.
@@ -729,7 +733,7 @@ All scripts require Node 18+; backup/restore also require `openssl` (and Docker 
 
 - **Supabase Free:** 500 MB database, 1 GB file storage, 50,000 monthly active users for Auth, 200 concurrent Realtime connections, 5 GB egress. A soundboard uses tiny rows and short MP3s; this is plenty for a personal stream. Free Supabase projects pause after a week of inactivity — open the dashboard before going live or resume the project. The Free plan does **not** include managed daily backups or point-in-time recovery; rely on the encrypted `backup.yml` artifact (public schema + app rows) and treat Storage audio + Supabase Auth users as separate assets (see [Backups & restore](#backups--restore)).
 - **YouTube Data API v3:** default quota is 10,000 units per day. Finding your live broadcast and polling live chat consume quota, so a single long stream or lots of testing/reconnecting can use a meaningful chunk of it. The listener respects YouTube's suggested `pollingIntervalMillis`, and you can run listener-free periods when not live. If you see `quotaExceeded`, wait for the quota reset (midnight Pacific) or request a quota increase in Google Cloud.
-- **Google OAuth verification:** the YouTube Data API scope is restricted. While the consent screen is in **Testing**, only added test users can sign in (max 100). For public use you'll need to publish the app and complete Google's verification for the `youtube.readonly` scope (or use it privately with test users). Verification requires a public privacy policy link (`https://<your-domain>/privacy`), Terms of Service link (`https://<your-domain>/terms`), home page and authorized domain on the consent screen — ApexBuddy ships those pages; see [Legal & consent pages](#legal--consent-pages).
+- **Google OAuth verification:** the YouTube Data API scope (`youtube.force-ssl`) is restricted. While the consent screen is in **Testing**, only added test users can sign in (max 100). For public use you'll need to publish the app and complete Google's verification for the scope (or use it privately with test users). Verification requires a public privacy policy link (`https://<your-domain>/privacy`), Terms of Service link (`https://<your-domain>/terms`), home page and authorized domain on the consent screen — ApexBuddy ships those pages; see [Legal & consent pages](#legal--consent-pages).
 - **Vercel Hobby:** free; the app is static/SSR pages plus lightweight server routes (YouTube relay, session status, sign-out, health/ready) and middleware. Hobby log retention is short and log drains are not included, so check Vercel → Logs after each stream (or add a paid log drain if you need history). Cold starts can add latency to the first request after idle; the load check warms each target once before measuring P95.
 - **GitHub Actions:** the workflows in `.github/workflows/` run on GitHub-hosted Ubuntu runners. Public repositories use free Actions minutes; private repositories draw from the included monthly minutes/storage quota. `backup.yml` runs for under a minute daily and keeps encrypted artifacts for 30 days (`retention-days`); `ci.yml` runs on pushes/PRs; `deploy.yml` uses Vercel CLI directly, so no Vercel paid add-on is required.
 - **External uptime monitor:** a free single-check monitor (1–5 minute interval) for `/api/ready` is enough for a personal stream; no paid APM/OTel service is wired in.

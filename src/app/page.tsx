@@ -33,8 +33,8 @@ const STEPS = [
     n: "01",
     icon: Link2,
     title: "Link YouTube",
-    body: "Hit Continue with Google. The read-only YouTube scope lets ApexBuddy auto-link your channel, pull your avatar and subscriber count, and find your active livestream the moment you go live.",
-    chips: ["youtube.readonly", "auto-detect live"],
+    body: "Hit Continue with Google. YouTube access lets ApexBuddy auto-link your channel, find your active livestream, read live chat, and post optional chat bot replies or timers when you enable them.",
+    chips: ["youtube.force-ssl", "auto-detect live"],
   },
   {
     n: "02",
@@ -187,7 +187,7 @@ export default async function LandingPage({ searchParams }: LandingProps) {
           <ul className="mt-8 flex flex-wrap gap-x-6 gap-y-2.5 text-[13px] text-muted">
             <li className="flex items-center gap-2">
               <ShieldCheck className="h-4 w-4 text-mint" />
-              Read-only YouTube access
+              YouTube chat read + optional replies
             </li>
             <li className="flex items-center gap-2">
               <Check className="h-4 w-4 text-mint" />

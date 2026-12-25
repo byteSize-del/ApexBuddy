@@ -13,7 +13,7 @@ export function MobileNav() {
       className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-[#0e1013]/98 pb-[env(safe-area-inset-bottom)] lg:hidden"
       aria-label="Dashboard sections"
     >
-      <ul className="mx-auto grid max-w-xl grid-cols-6">
+      <ul className="mx-auto grid max-w-xl grid-cols-7">
         {NAV_ITEMS.map((item) => {
           const active = isNavActive(pathname, item);
           const Icon = item.icon;

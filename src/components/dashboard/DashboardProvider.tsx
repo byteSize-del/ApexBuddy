@@ -14,6 +14,14 @@ import type { RealtimeChannel, User } from "@supabase/supabase-js";
 import { useYouTubeListener, type ChatMessageEvent, type YouTubeListenerApi } from "@/hooks/useYouTubeListener";
 import { effectiveVolume, playChime, SoundBoardPlayer } from "@/lib/audio";
 import { signInWithGoogle, signOut as authSignOut } from "@/lib/auth";
+import {
+  BOT_DEFAULTS,
+  BOT_LIMITS,
+  composeBotMessage,
+  isTimerDue,
+  renderBotTemplate,
+  sendBotChatMessage,
+} from "@/lib/chat-bot";
 import { MUTE_STORAGE_KEY, SOUNDS_BUCKET } from "@/lib/constants";
 import { CooldownLedger, type CooldownReservation } from "@/lib/cooldowns";
 import { POINTS_LIMITS, viewerKeyFor } from "@/lib/points";
@@ -23,8 +31,15 @@ import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import type {
   AdjustPointsInput,
   AdjustPointsResult,
+  BotMessageKind,
+  BotMessagePayload,
+  BotSettingsPatch,
   BroadcastStatus,
   ChatAwardResult,
+  ChatCommand,
+  ChatCommandDraft,
+  ChatTimer,
+  ChatTimerDraft,
   Command,
   CommandDraft,
   FeedItem,
@@ -97,6 +112,21 @@ export interface DashboardContextValue {
 
   /* Logs */
   logsVersion: number;
+
+  /* Chat bot: templates, custom text commands & timed messages (0005) */
+  chatCommands: ChatCommand[];
+  createChatCommand: (draft: ChatCommandDraft) => Promise<ChatCommand>;
+  updateChatCommand: (id: string, patch: Partial<ChatCommandDraft>) => Promise<ChatCommand>;
+  deleteChatCommand: (id: string) => Promise<void>;
+  chatTimers: ChatTimer[];
+  createChatTimer: (draft: ChatTimerDraft) => Promise<ChatTimer>;
+  updateChatTimer: (id: string, patch: Partial<ChatTimerDraft>) => Promise<ChatTimer>;
+  deleteChatTimer: (id: string) => Promise<void>;
+  updateBotSettings: (patch: BotSettingsPatch) => Promise<Profile>;
+  sendTestBotMessage: (message: string, opts?: { postToChat?: boolean }) => Promise<{ sentChat: boolean; error?: string }>;
+  botLastError: string | null;
+  clearBotLastError: () => void;
+
   signOut: () => Promise<void>;
 }
 
@@ -160,11 +190,23 @@ function CooldownClockProvider({
   return <CooldownClockContext.Provider value={now}>{children}</CooldownClockContext.Provider>;
 }
 
+function isMissingTableError(error: { code?: string | null; message?: string | null } | null | undefined): boolean {
+  if (!error) return false;
+  return (
+    error.code === "42P01" ||
+    error.code === "PGRST205" ||
+    /does not exist|schema cache/i.test(error.message ?? "")
+  );
+}
+
 function describeDbError(error: { code?: string | null; message?: string | null } | null | undefined, fallback: string): string {
   if (!error) return fallback;
   const message = error.message ?? "";
   if (error.code === "23505") return "A command with that trigger already exists on your deck. Pick a different !trigger.";
   if (error.code === "23514") return "Those values aren’t allowed. Check the trigger, volume, cooldowns and point cost.";
+  if (/chat_commands|chat_timers|bot_chat_enabled|bot_redeem_|bot_prefix|reply_template/i.test(message)) {
+    return "Supabase is missing the chat bot update. Run supabase/migrations/0005_chat_bot.sql in the SQL Editor, then try again.";
+  }
   if (/user_cooldown_sec|viewer_cooldown_sec/i.test(message)) {
     return "Supabase is missing the viewer cooldown update. Run supabase/migrations/0003_cooldowns.sql in the SQL Editor, then try again.";
   }
@@ -196,6 +238,47 @@ function cleanDraftPatch(patch: Partial<CommandDraft>): Partial<CommandDraft> {
   if (patch.point_cost !== undefined) clean.point_cost = Math.round(clamp(Number(patch.point_cost), 0, POINTS_LIMITS.MAX_COST));
   if (patch.enabled !== undefined) clean.enabled = Boolean(patch.enabled);
   if (patch.category !== undefined) clean.category = normalizeCategory(patch.category);
+  if (patch.reply_template !== undefined) {
+    const trimmed = (patch.reply_template ?? "").trim().slice(0, BOT_LIMITS.MAX_TEMPLATE);
+    clean.reply_template = trimmed || null;
+  }
+  return clean;
+}
+
+function cleanChatCommandPatch(patch: Partial<ChatCommandDraft>): Partial<ChatCommandDraft> {
+  const clean: Partial<ChatCommandDraft> = {};
+  if (patch.trigger !== undefined) clean.trigger = normalizeTrigger(patch.trigger);
+  if (patch.response !== undefined) clean.response = patch.response.trim().slice(0, BOT_LIMITS.MAX_MESSAGE);
+  if (patch.cooldown_sec !== undefined) {
+    clean.cooldown_sec = Math.round(clamp(Number(patch.cooldown_sec), 0, BOT_LIMITS.MAX_COOLDOWN_SEC));
+  }
+  if (patch.user_cooldown_sec !== undefined) {
+    clean.user_cooldown_sec = Math.round(clamp(Number(patch.user_cooldown_sec), 0, BOT_LIMITS.MAX_COOLDOWN_SEC));
+  }
+  if (patch.post_to_chat !== undefined) clean.post_to_chat = Boolean(patch.post_to_chat);
+  if (patch.post_to_overlay !== undefined) clean.post_to_overlay = Boolean(patch.post_to_overlay);
+  if (patch.enabled !== undefined) clean.enabled = Boolean(patch.enabled);
+  return clean;
+}
+
+function cleanChatTimerPatch(patch: Partial<ChatTimerDraft>): Partial<ChatTimerDraft> {
+  const clean: Partial<ChatTimerDraft> = {};
+  if (patch.name !== undefined) clean.name = patch.name.trim().slice(0, BOT_LIMITS.MAX_TIMER_NAME);
+  if (patch.message !== undefined) clean.message = patch.message.trim().slice(0, BOT_LIMITS.MAX_MESSAGE);
+  if (patch.interval_minutes !== undefined) {
+    clean.interval_minutes = Math.round(
+      clamp(Number(patch.interval_minutes), BOT_LIMITS.MIN_INTERVAL_MINUTES, BOT_LIMITS.MAX_INTERVAL_MINUTES),
+    );
+  }
+  if (patch.min_chat_messages !== undefined) {
+    clean.min_chat_messages = Math.round(clamp(Number(patch.min_chat_messages), 0, BOT_LIMITS.MAX_MIN_CHATS));
+  }
+  if (patch.trigger_mode !== undefined) {
+    clean.trigger_mode = patch.trigger_mode === "or" ? "or" : "and";
+  }
+  if (patch.post_to_chat !== undefined) clean.post_to_chat = Boolean(patch.post_to_chat);
+  if (patch.post_to_overlay !== undefined) clean.post_to_overlay = Boolean(patch.post_to_overlay);
+  if (patch.enabled !== undefined) clean.enabled = Boolean(patch.enabled);
   return clean;
 }
 
@@ -205,6 +288,9 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [commands, setCommands] = useState<Command[]>([]);
+  const [chatCommands, setChatCommands] = useState<ChatCommand[]>([]);
+  const [chatTimers, setChatTimers] = useState<ChatTimer[]>([]);
+  const [botLastError, setBotLastError] = useState<string | null>(null);
 
   const [ytSession, setYtSession] = useState<YouTubeSession | null>(null);
   const [tokenRevoked, setTokenRevoked] = useState(false);
@@ -227,6 +313,12 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
   /* ── Refs mirroring state for the async engine ─────────────────────────── */
   const profileRef = useRef<Profile | null>(null);
   const commandsRef = useRef<Command[]>([]);
+  const chatCommandsRef = useRef<ChatCommand[]>([]);
+  const chatTimersRef = useRef<ChatTimer[]>([]);
+  const chatMessageCountRef = useRef(0);
+  const timerStateRef = useRef<Map<string, { lastSentAt: number; chatCountAtSend: number }>>(new Map());
+  const liveChatIdRef = useRef<string | null>(null);
+  const tokenFreshRef = useRef(false);
   const masterVolumeRef = useRef(80);
   const mutedRef = useRef(false);
   const playerRef = useRef<SoundBoardPlayer | null>(null);
@@ -251,6 +343,18 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
     const next = updater(commandsRef.current);
     commandsRef.current = next;
     setCommands(next);
+  }, []);
+
+  const applyChatCommands = useCallback((updater: (prev: ChatCommand[]) => ChatCommand[]) => {
+    const next = updater(chatCommandsRef.current);
+    chatCommandsRef.current = next;
+    setChatCommands(next);
+  }, []);
+
+  const applyChatTimers = useCallback((updater: (prev: ChatTimer[]) => ChatTimer[]) => {
+    const next = updater(chatTimersRef.current);
+    chatTimersRef.current = next;
+    setChatTimers(next);
   }, []);
 
   /* ── YouTube session status (token itself is in an HttpOnly cookie) ────── */
@@ -289,10 +393,9 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
         }
         setUser(authUser);
 
-        // Profile + commands are independent: load them in parallel (boot is
-        // getUser → [profile, commands] instead of three sequential round trips).
+        // Profile, commands, text commands, and timers are independent: load in parallel.
         const userId = authUser.id;
-        const [loadedProfile, loadedCommands] = await Promise.all([
+        const [loadedProfile, loadedCommands, loadedChatCommands, loadedChatTimers] = await Promise.all([
           (async (): Promise<Profile> => {
             const { data: profileRow, error: profileError } = await supabase
               .from("profiles")
@@ -324,6 +427,30 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
             if (cmdError) throw cmdError;
             return (cmdRows ?? []) as Command[];
           })(),
+          (async (): Promise<ChatCommand[]> => {
+            const { data: rows, error } = await supabase
+              .from("chat_commands")
+              .select("*")
+              .eq("user_id", userId)
+              .order("created_at", { ascending: true });
+            if (error) {
+              if (isMissingTableError(error)) return [];
+              throw error;
+            }
+            return (rows ?? []) as ChatCommand[];
+          })(),
+          (async (): Promise<ChatTimer[]> => {
+            const { data: rows, error } = await supabase
+              .from("chat_timers")
+              .select("*")
+              .eq("user_id", userId)
+              .order("created_at", { ascending: true });
+            if (error) {
+              if (isMissingTableError(error)) return [];
+              throw error;
+            }
+            return (rows ?? []) as ChatTimer[];
+          })(),
         ]);
         if (cancelled) return;
 
@@ -335,6 +462,10 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
 
         commandsRef.current = loadedCommands;
         setCommands(loadedCommands);
+        chatCommandsRef.current = loadedChatCommands;
+        setChatCommands(loadedChatCommands);
+        chatTimersRef.current = loadedChatTimers;
+        setChatTimers(loadedChatTimers);
         setReady(true);
       } catch (err) {
         if (cancelled) return;
@@ -366,6 +497,7 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
     : tokenRevoked || !isYouTubeSessionFresh(ytSession)
       ? "expired"
       : "fresh";
+  tokenFreshRef.current = tokenState === "fresh";
 
   const markTokenExpired = useCallback(() => {
     setTokenRevoked(true);
@@ -692,11 +824,70 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
     [notifyPointsChanged],
   );
 
+  const dispatchBotMessage = useCallback(
+    async (opts: {
+      kind: BotMessageKind;
+      title: string;
+      message: string;
+      viewer?: string;
+      postToOverlay: boolean;
+      postToChat: boolean;
+    }): Promise<{ sentChat: boolean; error?: string }> => {
+      const current = profileRef.current;
+      const formatted = composeBotMessage(current?.bot_prefix ?? BOT_DEFAULTS.bot_prefix, opts.message);
+      if (!formatted) return { sentChat: false };
+
+      if (opts.postToOverlay) {
+        const payload: BotMessagePayload = {
+          eventId: uid("bot"),
+          kind: opts.kind,
+          title: opts.title,
+          message: formatted,
+          viewer: opts.viewer?.slice(0, 60),
+          ts: Date.now(),
+        };
+        void sendBroadcast(OVERLAY_EVENTS.BOT_MESSAGE, payload);
+      }
+
+      const canPostChat =
+        opts.postToChat &&
+        Boolean(current?.bot_chat_enabled ?? BOT_DEFAULTS.bot_chat_enabled) &&
+        Boolean(liveChatIdRef.current) &&
+        tokenFreshRef.current;
+      if (!canPostChat || !liveChatIdRef.current) return { sentChat: false };
+
+      const result = await sendBotChatMessage(liveChatIdRef.current, formatted);
+      if (result.status === 401) {
+        markTokenExpired();
+        const msg = "YouTube access expired — reconnect YouTube to send chat messages.";
+        setBotLastError(msg);
+        return { sentChat: false, error: msg };
+      }
+      if (!result.ok) {
+        const msg =
+          result.status === 403
+            ? "Chat send was blocked (403). Reconnect YouTube to grant chat-send permission, or check your quota."
+            : result.error || "Could not send message to YouTube chat.";
+        setBotLastError(msg);
+        return { sentChat: false, error: msg };
+      }
+      setBotLastError(null);
+      return { sentChat: true };
+    },
+    [markTokenExpired, sendBroadcast],
+  );
+
   /* ── Core trigger engine ───────────────────────────────────────────────── */
   const executeTrigger = useCallback(
     async (
       commandId: string,
-      opts: { viewer: string; viewerKey?: string | null; source: TriggerSource; enforceCooldown: boolean },
+      opts: {
+        viewer: string;
+        viewerKey?: string | null;
+        viewerBalance?: number | null;
+        source: TriggerSource;
+        enforceCooldown: boolean;
+      },
     ): Promise<TriggerOutcome> => {
       const cmd = commandsRef.current.find((c) => c.id === commandId);
       const currentProfile = profileRef.current;
@@ -752,6 +943,7 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
          once every cooldown check passed (i.e. when the sound will actually play).
          Manual pad clicks and free commands never touch a viewer's balance. */
       const cost = viewerKey ? Math.max(0, Math.round(Number(cmd.point_cost) || 0)) : 0;
+      let remainingBalance: number | null = opts.viewerBalance ?? null;
 
       if (viewerKey && cost > 0) {
         let spend: SpendPointsResult | null = null;
@@ -799,6 +991,7 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
           console.warn("[ApexBuddy] Point spend rejected:", spend);
           return "points_error";
         }
+        remainingBalance = Math.max(0, Math.round(Number(spend.points) || 0));
         notifyPointsChanged();
       }
 
@@ -825,9 +1018,43 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
       pushFeed({ trigger: cmd.trigger, label, viewer: opts.viewer, source: opts.source, status: "played" });
       void writeLog(cmd.trigger, opts.viewer, opts.source, "played");
       bumpPlayCount(cmd.id);
+
+      // Plain-text redemption announcement (overlay = 0 quota; YouTube chat = toggleable).
+      if (opts.source === "youtube_chat") {
+        const announceOverlay =
+          currentProfile.bot_redeem_announce_overlay ?? BOT_DEFAULTS.bot_redeem_announce_overlay;
+        const announceChat =
+          currentProfile.bot_redeem_announce_chat ?? BOT_DEFAULTS.bot_redeem_announce_chat;
+        if (announceOverlay || announceChat) {
+          const template =
+            (cmd.reply_template ?? "").trim() ||
+            (currentProfile.bot_redeem_template ?? "").trim() ||
+            BOT_DEFAULTS.bot_redeem_template;
+          const rendered = renderBotTemplate(template, {
+            user: opts.viewer,
+            trigger: cmd.trigger,
+            label,
+            sound: label,
+            points: cost,
+            cost,
+            balance: remainingBalance ?? 0,
+            count: cmd.play_count + 1,
+          });
+          if (rendered) {
+            void dispatchBotMessage({
+              kind: "redeem",
+              title: cmd.trigger,
+              message: rendered,
+              viewer: opts.viewer,
+              postToOverlay: announceOverlay,
+              postToChat: announceChat,
+            });
+          }
+        }
+      }
       return "played";
     },
-    [bumpPlayCount, cooldownLedger, getPlayer, notifyPointsChanged, pushFeed, sendBroadcast, writeLog],
+    [bumpPlayCount, cooldownLedger, dispatchBotMessage, getPlayer, notifyPointsChanged, pushFeed, sendBroadcast, writeLog],
   );
 
   const triggerManual = useCallback(
@@ -838,12 +1065,56 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
     [executeTrigger],
   );
 
+  const bumpChatCommandUse = useCallback(
+    (commandId: string) => {
+      applyChatCommands((prev) =>
+        prev.map((c) => (c.id === commandId ? { ...c, use_count: c.use_count + 1 } : c)),
+      );
+      void (async () => {
+        try {
+          const supabase = getSupabaseBrowserClient();
+          const { data, error } = await supabase.rpc("increment_chat_command_use", { p_command_id: commandId });
+          if (error) throw error;
+          if (typeof data === "number") {
+            applyChatCommands((prev) => prev.map((c) => (c.id === commandId ? { ...c, use_count: data } : c)));
+          }
+        } catch (err) {
+          console.warn("[ApexBuddy] Could not sync chat command count:", err);
+        }
+      })();
+    },
+    [applyChatCommands],
+  );
+
+  const bumpTimerSend = useCallback(
+    (timerId: string) => {
+      applyChatTimers((prev) =>
+        prev.map((t) => (t.id === timerId ? { ...t, send_count: t.send_count + 1 } : t)),
+      );
+      void (async () => {
+        try {
+          const supabase = getSupabaseBrowserClient();
+          const { data, error } = await supabase.rpc("increment_chat_timer_send", { p_timer_id: timerId });
+          if (error) throw error;
+          if (typeof data === "number") {
+            applyChatTimers((prev) => prev.map((t) => (t.id === timerId ? { ...t, send_count: data } : t)));
+          }
+        } catch (err) {
+          console.warn("[ApexBuddy] Could not sync timer send count:", err);
+        }
+      })();
+    },
+    [applyChatTimers],
+  );
+
   const handleChatMessage = useCallback(
     (event: ChatMessageEvent) => {
       const viewer = event.authorName.trim().slice(0, 80) || "Viewer";
       const viewerKey = viewerKeyFor(event.authorChannelId, viewer);
+      chatMessageCountRef.current += 1;
 
       void (async () => {
+        let viewerBalance: number | null = null;
         /* 1. Loyalty points: every chat message can earn (server-side rate limited).
               Await it first so a brand-new viewer's starting balance exists before a
               paid command tries to spend from it. */
@@ -855,20 +1126,62 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
           });
           if (error) throw error;
           const award = (data ?? null) as ChatAwardResult | null;
+          if (award && typeof award.points === "number") viewerBalance = award.points;
           if (award && ((Number(award.awarded) || 0) > 0 || award.created)) notifyPointsChanged();
         } catch (err) {
           console.warn("[ApexBuddy] Could not award chat points:", err);
         }
 
-        /* 2. Command handling: first token must match an enabled pad. */
+        /* 2. Command handling: soundboard pads first, then custom text commands. */
         const trigger = parseChatTrigger(event.message);
         if (!trigger) return;
-        const cmd = commandsRef.current.find((c) => c.trigger === trigger);
-        if (!cmd || !cmd.enabled) return;
-        void executeTrigger(cmd.id, { viewer, viewerKey, source: "youtube_chat", enforceCooldown: true });
+        const cmd = commandsRef.current.find((c) => c.trigger === trigger && c.enabled);
+        if (cmd) {
+          void executeTrigger(cmd.id, {
+            viewer,
+            viewerKey,
+            viewerBalance,
+            source: "youtube_chat",
+            enforceCooldown: true,
+          });
+          return;
+        }
+
+        const textCmd = chatCommandsRef.current.find((c) => c.trigger === trigger && c.enabled);
+        if (!textCmd) return;
+        const decision = cooldownLedger.reserve({
+          commandId: `text:${textCmd.id}`,
+          viewerKey,
+          now: Date.now(),
+          rules: {
+            commandMs: Math.max(0, textCmd.cooldown_sec) * 1000,
+            viewerCommandMs: Math.max(0, textCmd.user_cooldown_sec) * 1000,
+            viewerBoardMs: 0,
+            globalMs: 0,
+          },
+        });
+        if (!decision.allowed) return;
+
+        const rendered = renderBotTemplate(textCmd.response, {
+          user: viewer,
+          trigger: textCmd.trigger,
+          points: viewerBalance ?? 0,
+          balance: viewerBalance ?? 0,
+          count: textCmd.use_count + 1,
+        });
+        if (!rendered) return;
+        bumpChatCommandUse(textCmd.id);
+        void dispatchBotMessage({
+          kind: "command",
+          title: textCmd.trigger,
+          message: rendered,
+          viewer,
+          postToOverlay: textCmd.post_to_overlay,
+          postToChat: textCmd.post_to_chat,
+        });
       })();
     },
-    [executeTrigger, notifyPointsChanged],
+    [bumpChatCommandUse, cooldownLedger, dispatchBotMessage, executeTrigger, notifyPointsChanged],
   );
 
   const listener = useYouTubeListener({
@@ -877,6 +1190,47 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
     onTokenExpired: markTokenExpired,
     onChatMessage: handleChatMessage,
   });
+
+  /* ── Timed & chat-count auto-messages (runs only while live) ──────────── */
+  const liveChatId = listener.status === "live" ? (listener.broadcast?.liveChatId ?? null) : null;
+  useEffect(() => {
+    liveChatIdRef.current = liveChatId;
+    if (!liveChatId) return;
+
+    const startedAt = Date.now();
+    const startChatCount = chatMessageCountRef.current;
+    timerStateRef.current.clear();
+    for (const timer of chatTimersRef.current) {
+      timerStateRef.current.set(timer.id, { lastSentAt: startedAt, chatCountAtSend: startChatCount });
+    }
+
+    const tick = window.setInterval(() => {
+      const nowMs = Date.now();
+      const chatCount = chatMessageCountRef.current;
+      for (const timer of chatTimersRef.current) {
+        if (!timer.enabled) continue;
+        let state = timerStateRef.current.get(timer.id);
+        if (!state) {
+          state = { lastSentAt: nowMs, chatCountAtSend: chatCount };
+          timerStateRef.current.set(timer.id, state);
+          continue;
+        }
+        if (!isTimerDue(timer, state, nowMs, chatCount)) continue;
+        state.lastSentAt = nowMs;
+        state.chatCountAtSend = chatCount;
+        bumpTimerSend(timer.id);
+        void dispatchBotMessage({
+          kind: "timer",
+          title: timer.name || "Timer",
+          message: timer.message,
+          postToOverlay: timer.post_to_overlay,
+          postToChat: timer.post_to_chat,
+        });
+      }
+    }, 15_000);
+
+    return () => window.clearInterval(tick);
+  }, [bumpTimerSend, dispatchBotMessage, liveChatId]);
 
   const stopAll = useCallback(() => {
     getPlayer().stopAll();
@@ -1065,6 +1419,7 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
             ? { user_cooldown_sec: clean.user_cooldown_sec }
             : {}),
           point_cost: clean.point_cost ?? 0,
+          ...(clean.reply_template ? { reply_template: clean.reply_template } : {}),
           enabled: clean.enabled,
           category: clean.category || "Custom",
         })
@@ -1095,9 +1450,12 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
         throw new Error("Add an audio file or a direct audio URL.");
       }
       if (clean.label !== undefined && !clean.label) clean.label = clean.trigger ?? existing.trigger;
-      // Pre-0003 schema: don't send the new column when it's 0 and the row never had it.
+      // Pre-0003 / pre-0005 schema: omit optional columns when untouched.
       if (clean.user_cooldown_sec === 0 && existing.user_cooldown_sec === undefined) {
         delete clean.user_cooldown_sec;
+      }
+      if (clean.reply_template === null && existing.reply_template === undefined) {
+        delete clean.reply_template;
       }
       if (Object.keys(clean).length === 0) return existing;
 
@@ -1143,6 +1501,188 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
       await updateCommand(id, { enabled });
     },
     [updateCommand],
+  );
+
+  const clearBotLastError = useCallback(() => setBotLastError(null), []);
+
+  const updateBotSettings = useCallback(
+    async (patch: BotSettingsPatch): Promise<Profile> => {
+      const current = profileRef.current;
+      if (!current) throw new Error("You are not signed in.");
+      const clean: BotSettingsPatch = {};
+      if (patch.bot_chat_enabled !== undefined) clean.bot_chat_enabled = Boolean(patch.bot_chat_enabled);
+      if (patch.bot_prefix !== undefined) {
+        clean.bot_prefix = patch.bot_prefix.replace(/[\u0000-\u001F\u007F]/g, "").trim().slice(0, BOT_LIMITS.MAX_PREFIX);
+      }
+      if (patch.bot_redeem_template !== undefined) {
+        clean.bot_redeem_template =
+          patch.bot_redeem_template.replace(/[\u0000-\u001F\u007F]/g, " ").trim().slice(0, BOT_LIMITS.MAX_TEMPLATE) ||
+          BOT_DEFAULTS.bot_redeem_template;
+      }
+      if (patch.bot_redeem_announce_chat !== undefined) {
+        clean.bot_redeem_announce_chat = Boolean(patch.bot_redeem_announce_chat);
+      }
+      if (patch.bot_redeem_announce_overlay !== undefined) {
+        clean.bot_redeem_announce_overlay = Boolean(patch.bot_redeem_announce_overlay);
+      }
+      if (Object.keys(clean).length === 0) return current;
+
+      const supabase = getSupabaseBrowserClient();
+      const { data, error } = await supabase
+        .from("profiles")
+        .update(clean)
+        .eq("id", current.id)
+        .select("*")
+        .single();
+      if (error) throw new Error(describeDbError(error, "Could not save chat bot settings."));
+      const updated = data as Profile;
+      applyProfile(updated);
+      return updated;
+    },
+    [applyProfile],
+  );
+
+  const createChatCommand = useCallback(
+    async (draft: ChatCommandDraft): Promise<ChatCommand> => {
+      const current = profileRef.current;
+      if (!current) throw new Error("You are not signed in.");
+      const clean = cleanChatCommandPatch(draft) as ChatCommandDraft;
+      if (!clean.trigger || !/^![a-z0-9_]{1,23}$/.test(clean.trigger)) {
+        throw new Error("Trigger must look like !discord (letters, numbers, underscores; max 24 chars).");
+      }
+      if (!clean.response) throw new Error("Enter a reply message.");
+
+      const supabase = getSupabaseBrowserClient();
+      const { data, error } = await supabase
+        .from("chat_commands")
+        .insert({ user_id: current.id, ...clean })
+        .select("*")
+        .single();
+      if (error) throw new Error(describeDbError(error, "Could not create the text command."));
+      const created = data as ChatCommand;
+      applyChatCommands((prev) => [...prev, created]);
+      return created;
+    },
+    [applyChatCommands],
+  );
+
+  const updateChatCommand = useCallback(
+    async (id: string, patch: Partial<ChatCommandDraft>): Promise<ChatCommand> => {
+      const current = profileRef.current;
+      if (!current) throw new Error("You are not signed in.");
+      const existing = chatCommandsRef.current.find((c) => c.id === id);
+      if (!existing) throw new Error("That text command no longer exists.");
+      const clean = cleanChatCommandPatch(patch);
+      if (clean.trigger !== undefined && !/^![a-z0-9_]{1,23}$/.test(clean.trigger)) {
+        throw new Error("Trigger must look like !discord (letters, numbers, underscores; max 24 chars).");
+      }
+      if (clean.response !== undefined && !clean.response) throw new Error("Enter a reply message.");
+      if (Object.keys(clean).length === 0) return existing;
+
+      const supabase = getSupabaseBrowserClient();
+      const { data, error } = await supabase
+        .from("chat_commands")
+        .update(clean)
+        .eq("id", id)
+        .eq("user_id", current.id)
+        .select("*")
+        .single();
+      if (error) throw new Error(describeDbError(error, "Could not update the text command."));
+      const updated = data as ChatCommand;
+      applyChatCommands((prev) => prev.map((c) => (c.id === id ? updated : c)));
+      return updated;
+    },
+    [applyChatCommands],
+  );
+
+  const deleteChatCommand = useCallback(
+    async (id: string): Promise<void> => {
+      const current = profileRef.current;
+      if (!current) throw new Error("You are not signed in.");
+      const supabase = getSupabaseBrowserClient();
+      const { error } = await supabase.from("chat_commands").delete().eq("id", id).eq("user_id", current.id);
+      if (error) throw new Error(describeDbError(error, "Could not delete the text command."));
+      applyChatCommands((prev) => prev.filter((c) => c.id !== id));
+      cooldownLedger.forgetCommand(`text:${id}`);
+    },
+    [applyChatCommands, cooldownLedger],
+  );
+
+  const createChatTimer = useCallback(
+    async (draft: ChatTimerDraft): Promise<ChatTimer> => {
+      const current = profileRef.current;
+      if (!current) throw new Error("You are not signed in.");
+      const clean = cleanChatTimerPatch(draft) as ChatTimerDraft;
+      if (!clean.message) throw new Error("Enter a timer message.");
+
+      const supabase = getSupabaseBrowserClient();
+      const { data, error } = await supabase
+        .from("chat_timers")
+        .insert({ user_id: current.id, ...clean, name: clean.name || "Timed message" })
+        .select("*")
+        .single();
+      if (error) throw new Error(describeDbError(error, "Could not create the timer."));
+      const created = data as ChatTimer;
+      timerStateRef.current.set(created.id, {
+        lastSentAt: Date.now(),
+        chatCountAtSend: chatMessageCountRef.current,
+      });
+      applyChatTimers((prev) => [...prev, created]);
+      return created;
+    },
+    [applyChatTimers],
+  );
+
+  const updateChatTimer = useCallback(
+    async (id: string, patch: Partial<ChatTimerDraft>): Promise<ChatTimer> => {
+      const current = profileRef.current;
+      if (!current) throw new Error("You are not signed in.");
+      const existing = chatTimersRef.current.find((t) => t.id === id);
+      if (!existing) throw new Error("That timer no longer exists.");
+      const clean = cleanChatTimerPatch(patch);
+      if (clean.message !== undefined && !clean.message) throw new Error("Enter a timer message.");
+      if (Object.keys(clean).length === 0) return existing;
+
+      const supabase = getSupabaseBrowserClient();
+      const { data, error } = await supabase
+        .from("chat_timers")
+        .update(clean)
+        .eq("id", id)
+        .eq("user_id", current.id)
+        .select("*")
+        .single();
+      if (error) throw new Error(describeDbError(error, "Could not update the timer."));
+      const updated = data as ChatTimer;
+      applyChatTimers((prev) => prev.map((t) => (t.id === id ? updated : t)));
+      return updated;
+    },
+    [applyChatTimers],
+  );
+
+  const deleteChatTimer = useCallback(
+    async (id: string): Promise<void> => {
+      const current = profileRef.current;
+      if (!current) throw new Error("You are not signed in.");
+      const supabase = getSupabaseBrowserClient();
+      const { error } = await supabase.from("chat_timers").delete().eq("id", id).eq("user_id", current.id);
+      if (error) throw new Error(describeDbError(error, "Could not delete the timer."));
+      timerStateRef.current.delete(id);
+      applyChatTimers((prev) => prev.filter((t) => t.id !== id));
+    },
+    [applyChatTimers],
+  );
+
+  const sendTestBotMessage = useCallback(
+    async (message: string, opts?: { postToChat?: boolean }) => {
+      return dispatchBotMessage({
+        kind: "test",
+        title: "Chat Bot",
+        message,
+        postToOverlay: true,
+        postToChat: Boolean(opts?.postToChat),
+      });
+    },
+    [dispatchBotMessage],
   );
 
   const signOut = useCallback(async () => {
@@ -1192,6 +1732,18 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
       updatePointsSettings,
       adjustViewerPoints,
       logsVersion,
+      chatCommands,
+      createChatCommand,
+      updateChatCommand,
+      deleteChatCommand,
+      chatTimers,
+      createChatTimer,
+      updateChatTimer,
+      deleteChatTimer,
+      updateBotSettings,
+      sendTestBotMessage,
+      botLastError,
+      clearBotLastError,
       signOut,
     }),
     [
@@ -1229,6 +1781,18 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
       updatePointsSettings,
       adjustViewerPoints,
       logsVersion,
+      chatCommands,
+      createChatCommand,
+      updateChatCommand,
+      deleteChatCommand,
+      chatTimers,
+      createChatTimer,
+      updateChatTimer,
+      deleteChatTimer,
+      updateBotSettings,
+      sendTestBotMessage,
+      botLastError,
+      clearBotLastError,
       signOut,
     ],
   );

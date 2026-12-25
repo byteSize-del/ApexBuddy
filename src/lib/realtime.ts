@@ -7,6 +7,7 @@ export const OVERLAY_EVENTS = {
   CONFIG_CHANGED: "config_changed",
   POINTS_DENIED: "points_denied",
   POINTS_UPDATED: "points_updated",
+  BOT_MESSAGE: "bot_message",
 } as const;
 
 export function overlayChannelName(overlayKey: string): string {

@@ -12,6 +12,7 @@ import {
   SOUNDS_BUCKET,
   soundStoragePath,
 } from "@/lib/constants";
+import { BOT_LIMITS } from "@/lib/chat-bot";
 import { POINTS_LIMITS } from "@/lib/points";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import type { Command, CommandDraft } from "@/lib/types";
@@ -90,6 +91,7 @@ export function CommandModal({
   const [cooldown, setCooldown] = useState("5");
   const [userCooldown, setUserCooldown] = useState("0");
   const [pointCost, setPointCost] = useState("0");
+  const [replyTemplate, setReplyTemplate] = useState("");
   const [enabled, setEnabled] = useState(true);
   const [sourceTab, setSourceTab] = useState<"upload" | "url">("upload");
   const [audioUrl, setAudioUrl] = useState("");
@@ -119,6 +121,7 @@ export function CommandModal({
       setCooldown(String(command.cooldown_sec));
       setUserCooldown(String(command.user_cooldown_sec ?? 0));
       setPointCost(String(command.point_cost ?? 0));
+      setReplyTemplate(command.reply_template ?? "");
       setEnabled(command.enabled);
       setAudioUrl(command.audio_url);
       const isStored = command.audio_url.includes(`/storage/v1/object/public/${SOUNDS_BUCKET}/`);
@@ -132,6 +135,7 @@ export function CommandModal({
       setCooldown("5");
       setUserCooldown("0");
       setPointCost("0");
+      setReplyTemplate("");
       setEnabled(true);
       setAudioUrl("");
       setSourceTab("upload");
@@ -268,6 +272,7 @@ export function CommandModal({
         cooldown_sec: cooldownNumber,
         user_cooldown_sec: userCooldownNumber,
         point_cost: costNumber,
+        reply_template: replyTemplate.trim() || null,
         enabled,
       };
 
@@ -705,6 +710,23 @@ export function CommandModal({
                 Everyone, this pad. <span className="text-ink/80">0 = off.</span>
               </p>
             </div>
+          </div>
+
+          <div>
+            <label htmlFor="cmd-reply-template" className="label-caps mb-1.5 block">
+              Custom redemption message (optional)
+            </label>
+            <input
+              id="cmd-reply-template"
+              value={replyTemplate}
+              onChange={(event) => setReplyTemplate(event.target.value)}
+              placeholder="Leave blank to use your default template from Chat Bot"
+              maxLength={BOT_LIMITS.MAX_TEMPLATE}
+              className={INPUT_CLASS}
+            />
+            <p className="mt-1.5 text-[11px] text-muted">
+              Variables: <span className="font-mono text-ink/80">{"{user} {trigger} {label} {points} {balance}"}</span>
+            </p>
           </div>
 
           <p className="flex items-center gap-2 text-[11px] text-muted">

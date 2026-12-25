@@ -23,7 +23,21 @@ export interface Profile {
   points_starting_balance: number;
   overlay_leaderboard_enabled: boolean;
   overlay_leaderboard_size: number;
+  /* Chat bot & redemption message settings (migration 0005_chat_bot.sql) */
+  bot_chat_enabled?: boolean;
+  bot_prefix?: string;
+  bot_redeem_template?: string;
+  bot_redeem_announce_chat?: boolean;
+  bot_redeem_announce_overlay?: boolean;
   created_at: string;
+}
+
+export interface BotSettingsPatch {
+  bot_chat_enabled?: boolean;
+  bot_prefix?: string;
+  bot_redeem_template?: string;
+  bot_redeem_announce_chat?: boolean;
+  bot_redeem_announce_overlay?: boolean;
 }
 
 export interface Command {
@@ -39,6 +53,8 @@ export interface Command {
   user_cooldown_sec: number;
   /** Loyalty points a chat viewer pays per play (0 = free). Manual pad clicks are always free. */
   point_cost: number;
+  /** Optional custom announcement template when redeemed from chat (migration 0005_chat_bot.sql). */
+  reply_template?: string | null;
   enabled: boolean;
   play_count: number;
   category: string;
@@ -56,6 +72,58 @@ export type CommandDraft = Pick<
   | "point_cost"
   | "enabled"
   | "category"
+> & {
+  reply_template?: string | null;
+};
+
+/* ── Custom text commands & timed messages (migration 0005_chat_bot.sql) ─── */
+
+export interface ChatCommand {
+  id: string;
+  user_id: string;
+  trigger: string;
+  response: string;
+  cooldown_sec: number;
+  user_cooldown_sec: number;
+  post_to_chat: boolean;
+  post_to_overlay: boolean;
+  enabled: boolean;
+  use_count: number;
+  created_at: string;
+}
+
+export type ChatCommandDraft = Pick<
+  ChatCommand,
+  "trigger" | "response" | "cooldown_sec" | "user_cooldown_sec" | "post_to_chat" | "post_to_overlay" | "enabled"
+>;
+
+export type TimerTriggerMode = "or" | "and";
+
+export interface ChatTimer {
+  id: string;
+  user_id: string;
+  name: string;
+  message: string;
+  interval_minutes: number;
+  min_chat_messages: number;
+  trigger_mode: TimerTriggerMode;
+  post_to_chat: boolean;
+  post_to_overlay: boolean;
+  enabled: boolean;
+  send_count: number;
+  created_at: string;
+}
+
+export type ChatTimerDraft = Pick<
+  ChatTimer,
+  | "name"
+  | "message"
+  | "interval_minutes"
+  | "min_chat_messages"
+  | "trigger_mode"
+  | "post_to_chat"
+  | "post_to_overlay"
+  | "enabled"
 >;
 
 export interface ViewerPoints {
@@ -214,6 +282,18 @@ export interface PointsDeniedPayload {
 
 /** Tells the overlay to refetch the sanitized leaderboard (debounced by the dashboard). */
 export interface PointsUpdatedPayload {
+  ts: number;
+}
+
+export type BotMessageKind = "redeem" | "command" | "timer" | "test";
+
+/** Sent to the overlay to show a plain-text bot/template reply (0 YouTube API quota). */
+export interface BotMessagePayload {
+  eventId: string;
+  kind: BotMessageKind;
+  title: string;
+  message: string;
+  viewer?: string;
   ts: number;
 }
 

@@ -4,7 +4,7 @@ import { getSupabaseBrowserClient } from "./supabase/client";
 import { YOUTUBE_SCOPE } from "./constants";
 
 /**
- * Starts Google OAuth through Supabase with the read-only YouTube scope.
+ * Starts Google OAuth through Supabase with the YouTube scope (youtube.force-ssl).
  * A full-page redirect follows; /auth/callback exchanges the code and stores
  * the provider token in an HttpOnly cookie for the server-side relay.
  */

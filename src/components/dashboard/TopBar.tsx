@@ -125,7 +125,7 @@ export function TopBar({
               type="button"
               onClick={reconnectYouTube}
               disabled={linking}
-              title={linkError ?? "Refresh your Google YouTube access (read-only)"}
+              title={linkError ?? "Refresh your Google YouTube access"}
               className="ml-1 inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-volt/40 bg-volt/10 px-2.5 font-mono text-[10px] font-semibold uppercase tracking-[0.08em] text-volt transition hover:bg-volt/20 disabled:opacity-60"
             >
               <RotateCw className={cn("h-3 w-3", linking && "animate-spin")} />

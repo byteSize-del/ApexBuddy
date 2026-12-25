@@ -159,7 +159,7 @@ export default function AcceptableUsePage() {
           </li>
           <li>
             Reverse engineer, scrape, mirror or resell the Service, or use the ApexBuddy API relay for anything
-            other than the app&rsquo;s own read-only YouTube requests.
+            other than the app&rsquo;s own allowlisted YouTube requests.
           </li>
           <li>
             Upload malware, oversized files, prohibited file types, or files that exploit player or browser

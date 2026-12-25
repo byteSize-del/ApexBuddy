@@ -1,7 +1,11 @@
 export const APP_NAME = "ApexBuddy";
 
-/** Read-only YouTube scope: enough to list the user's channel, live broadcasts and live chat. */
-export const YOUTUBE_SCOPE = "https://www.googleapis.com/auth/youtube.readonly";
+/**
+ * YouTube scope covering channel info, livestream detection, live chat polling,
+ * and posting automated replies/timers via the streamer's own account.
+ * (Can be downgraded back to youtube.readonly if switched to a dedicated bot account.)
+ */
+export const YOUTUBE_SCOPE = "https://www.googleapis.com/auth/youtube.force-ssl";
 
 export const SOUNDS_BUCKET = "sounds";
 export const MAX_UPLOAD_BYTES = 5 * 1024 * 1024; // 5 MB — matches the bucket policy in SQL
@@ -9,7 +13,7 @@ export const ACCEPTED_AUDIO_TYPES =
   ".mp3,.wav,.ogg,.m4a,.aac,.flac,audio/mpeg,audio/wav,audio/ogg,audio/mp4,audio/aac,audio/flac";
 
 /**
- * Read-only YouTube provider token cookies set by /auth/callback.
+ * YouTube provider token cookies set by /auth/callback.
  * Both are HttpOnly + Secure (on HTTPS) + SameSite=Lax and are only read by
  * server route handlers — page JavaScript never sees the token.
  */

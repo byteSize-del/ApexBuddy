@@ -102,9 +102,10 @@ export default function TermsPage() {
         </p>
         <ul>
           <li>
-            ApexBuddy requests the read-only YouTube scope (<code>youtube.readonly</code>). It only reads your
-            channel, live broadcasts, video details you submit and live chat messages — it never posts, edits or
-            deletes anything on YouTube.
+            ApexBuddy requests the YouTube scope (<code>youtube.force-ssl</code>) so it can read your channel,
+            live broadcasts, video details you submit and live chat messages — and, only when you explicitly turn
+            on Chat Bot replies or timers, post your configured plain-text messages to your active live chat. It
+            never edits or deletes videos or comments.
           </li>
           <li>
             You are responsible for complying with the YouTube Terms of Service, Google APIs Terms of Service,

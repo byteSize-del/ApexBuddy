@@ -1,9 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import { CircuitBreaker } from "@/lib/server/circuit-breaker";
 import {
+  handleYouTubeChatSend,
   handleYouTubeRelay,
   parseRateLimitDecision,
   type UpstreamResponse,
+  type YouTubeChatSendDeps,
   type YouTubeRelayDeps,
 } from "@/lib/server/youtube-relay";
 
@@ -185,5 +187,126 @@ describe("parseRateLimitDecision", () => {
       allowed: false,
       retryAfterSec: 60,
     });
+  });
+});
+
+function makeSendDeps(overrides: Partial<YouTubeChatSendDeps> = {}): YouTubeChatSendDeps {
+  return {
+    authenticate: vi.fn(async () => ({ userId: "user-1" })),
+    checkRateLimit: vi.fn(async () => ({ allowed: true })),
+    getAccessToken: vi.fn(() => "secret-token"),
+    postUpstream: vi.fn(async (): Promise<UpstreamResponse> => ({
+      status: 200,
+      body: JSON.stringify({ id: "msg-1" }),
+      contentType: "application/json; charset=utf-8",
+    })),
+    breaker: new CircuitBreaker({ failureThreshold: 3, cooldownMs: 10_000 }),
+    ...overrides,
+  };
+}
+
+describe("handleYouTubeChatSend", () => {
+  it("requires an authenticated user", async () => {
+    const deps = makeSendDeps({ authenticate: vi.fn(async () => null) });
+    const res = await handleYouTubeChatSend({ liveChatId: "Cg0KCtest123", message: "hello" }, deps);
+    expect(res.status).toBe(401);
+    expect(res.errorCode).toBe("unauthenticated");
+    expect(deps.postUpstream).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid liveChatId or message length before hitting rate limits", async () => {
+    const deps = makeSendDeps();
+    const badId = await handleYouTubeChatSend({ liveChatId: "bad!", message: "hello" }, deps);
+    expect(badId.status).toBe(400);
+    expect(badId.errorCode).toBe("invalidLiveChatId");
+
+    const emptyMsg = await handleYouTubeChatSend({ liveChatId: "Cg0KCtest123", message: "   \n  " }, deps);
+    expect(emptyMsg.status).toBe(400);
+    expect(emptyMsg.errorCode).toBe("invalidMessage");
+
+    const longMsg = await handleYouTubeChatSend({ liveChatId: "Cg0KCtest123", message: "a".repeat(201) }, deps);
+    expect(longMsg.status).toBe(400);
+    expect(longMsg.errorCode).toBe("invalidMessage");
+    expect(deps.checkRateLimit).not.toHaveBeenCalled();
+  });
+
+  it("enforces rate limit and clears cookie when token is missing", async () => {
+    const limited = await handleYouTubeChatSend(
+      { liveChatId: "Cg0KCtest123", message: "hello" },
+      makeSendDeps({ checkRateLimit: vi.fn(async () => ({ allowed: false, retryAfterSec: 9 })) }),
+    );
+    expect(limited.status).toBe(429);
+    expect(limited.headers["Retry-After"]).toBe("9");
+    expect(limited.errorCode).toBe("rateLimitExceeded");
+
+    const missing = await handleYouTubeChatSend(
+      { liveChatId: "Cg0KCtest123", message: "hello" },
+      makeSendDeps({ getAccessToken: vi.fn(() => null) }),
+    );
+    expect(missing.status).toBe(401);
+    expect(missing.clearYouTubeSession).toBe(true);
+    expect(missing.errorCode).toBe("tokenMissing");
+  });
+
+  it("posts the exact liveChatMessages.insert payload and strips control characters", async () => {
+    const postUpstream = vi.fn(async (): Promise<UpstreamResponse> => ({
+      status: 200,
+      body: '{"id":"msg-1"}',
+      contentType: "application/json",
+    }));
+    const res = await handleYouTubeChatSend(
+      { liveChatId: "Cg0KCtest123", message: "Hi\nchat\t!" },
+      makeSendDeps({ postUpstream }),
+    );
+    expect(res.status).toBe(200);
+    expect(res.errorCode).toBeNull();
+    const [url, token, body] = postUpstream.mock.calls[0] as unknown as [string, string, string];
+    expect(url).toBe("https://www.googleapis.com/youtube/v3/liveChat/messages?part=snippet");
+    expect(token).toBe("secret-token");
+    expect(JSON.parse(body)).toEqual({
+      snippet: {
+        liveChatId: "Cg0KCtest123",
+        type: "textMessageEvent",
+        textMessageDetails: { messageText: "Hi chat !" },
+      },
+    });
+  });
+
+  it("handles upstream 401/403, open circuit breaker, and timeouts", async () => {
+    const unauth = await handleYouTubeChatSend(
+      { liveChatId: "Cg0KCtest123", message: "hello" },
+      makeSendDeps({ postUpstream: vi.fn(async () => ({ status: 401, body: "{}" })) }),
+    );
+    expect(unauth.clearYouTubeSession).toBe(true);
+    expect(unauth.errorCode).toBe("upstreamUnauthorized");
+
+    const forbidden = await handleYouTubeChatSend(
+      { liveChatId: "Cg0KCtest123", message: "hello" },
+      makeSendDeps({ postUpstream: vi.fn(async () => ({ status: 403, body: "{}" })) }),
+    );
+    expect(forbidden.status).toBe(403);
+    expect(forbidden.errorCode).toBe("upstreamForbidden");
+
+    const breaker = new CircuitBreaker({ failureThreshold: 1, cooldownMs: 5_000 });
+    breaker.recordFailure();
+    const blocked = await handleYouTubeChatSend(
+      { liveChatId: "Cg0KCtest123", message: "hello" },
+      makeSendDeps({ breaker }),
+    );
+    expect(blocked.status).toBe(503);
+    expect(blocked.errorCode).toBe("circuitOpen");
+
+    const timedOut = await handleYouTubeChatSend(
+      { liveChatId: "Cg0KCtest123", message: "hello" },
+      makeSendDeps({
+        upstreamTimeoutMs: 5,
+        postUpstream: (_u, _t, _b, signal) =>
+          new Promise((_res, rej) => {
+            signal.addEventListener("abort", () => rej(new Error("aborted")));
+          }),
+      }),
+    );
+    expect(timedOut.status).toBe(504);
+    expect(timedOut.errorCode).toBe("timeout");
   });
 });

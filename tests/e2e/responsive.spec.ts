@@ -70,6 +70,12 @@ test.describe("Responsive layout and layout stability", () => {
         const logsCls = await readLayoutShift(page);
         expect(logsCls, `logs CLS at ${viewport.width}px`).toBeLessThan(CLS_LIMIT);
 
+        await page.goto("/dashboard/bot");
+        await expect(page.getByRole("heading", { name: "Messages & Timers" })).toBeVisible();
+        expect(await hasNoHorizontalOverflow(page), "bot horizontal overflow").toBe(true);
+        const botCls = await readLayoutShift(page);
+        expect(botCls, `bot CLS at ${viewport.width}px`).toBeLessThan(CLS_LIMIT);
+
         // Client-side navigation: the CSS-only route fade wrapper appears and runs `route-fade`.
         await page.locator('a[href="/dashboard/commands"]:visible').first().click();
         await expect(page).toHaveURL(/\/dashboard\/commands$/);

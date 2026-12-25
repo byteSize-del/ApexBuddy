@@ -150,7 +150,7 @@ export function ListenerCard() {
             <p>
               {tokenState === "expired"
                 ? "YouTube access expired (~1 hr token limit). Reconnect to keep listening — your deck and overlay stay intact."
-                : "Connect YouTube (read-only) to auto-detect your stream and read live chat."}
+                : "Connect YouTube to auto-detect your stream, read live chat, and send optional bot replies."}
             </p>
           </div>
           <button
