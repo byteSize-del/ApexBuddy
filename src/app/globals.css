@@ -116,12 +116,6 @@ body {
   border-radius: 1rem;
 }
 
-.panel-raised {
-  background-color: var(--raised);
-  border: 1px solid var(--line-strong);
-  border-radius: 1rem;
-}
-
 .label-caps {
   font-family: var(--font-jetbrains-mono), ui-monospace, monospace;
   font-size: 0.625rem;
@@ -129,11 +123,6 @@ body {
   letter-spacing: 0.18em;
   text-transform: uppercase;
   color: var(--muted);
-}
-
-.hairline {
-  height: 1px;
-  background: linear-gradient(to right, transparent, var(--line) 12%, var(--line) 88%, transparent);
 }
 
 /* Top status strip in dashboard: tiny LED-style pill */
@@ -329,20 +318,6 @@ body {
   animation: toast-out 0.24s ease-in both;
 }
 
-@keyframes live-ping {
-  0% {
-    transform: scale(1);
-    opacity: 0.75;
-  }
-  100% {
-    transform: scale(2.8);
-    opacity: 0;
-  }
-}
-.animate-live-ping {
-  animation: live-ping 1.8s cubic-bezier(0, 0, 0.2, 1) infinite;
-}
-
 @keyframes fade-up {
   from {
     opacity: 0;
@@ -411,15 +386,6 @@ body {
 }
 .animate-soft-pulse {
   animation: soft-pulse 1.6s ease-in-out infinite;
-}
-
-@keyframes dash-draw {
-  from {
-    stroke-dashoffset: 60;
-  }
-  to {
-    stroke-dashoffset: 0;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {

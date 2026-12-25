@@ -92,7 +92,7 @@ export function ListenerCard() {
                 ? "Retrying"
                 : "Listener error";
 
-  const pillPulse = status === "live" || status === "searching" || status === "connecting";
+  const pillPulse = status === "searching" || status === "connecting";
 
   async function handleManualSubmit(event: FormEvent) {
     event.preventDefault();
@@ -129,10 +129,7 @@ export function ListenerCard() {
                   STATUS_PILL[status],
                 )}
               >
-                <span className="relative flex h-1.5 w-1.5">
-                  {pillPulse && <span className="animate-live-ping absolute inline-flex h-full w-full rounded-full bg-current" />}
-                  <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-current" />
-                </span>
+                <span className={cn("h-1.5 w-1.5 rounded-full bg-current", pillPulse && "animate-soft-pulse")} />
                 {pillLabel}
               </span>
             </div>
@@ -308,10 +305,7 @@ const StatusBlock = memo(function StatusBlock({
       <div className="rounded-xl border border-mint/30 bg-mint/[0.045] p-4">
         <div className="flex items-start justify-between gap-3">
           <div className="flex min-w-0 items-start gap-3">
-            <span className="relative mt-1 flex h-2.5 w-2.5 shrink-0">
-              <span className="animate-live-ping absolute inline-flex h-full w-full rounded-full bg-mint" />
-              <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-mint" />
-            </span>
+            <span className="mt-1 h-2.5 w-2.5 shrink-0 rounded-full bg-mint shadow-[0_0_8px_rgba(0,229,160,0.8)]" />
             <div className="min-w-0">
               <p className="label-caps text-mint">Listening to live chat</p>
               <h3 className="mt-1.5 line-clamp-1 text-[15px] font-semibold text-ink" title={broadcast.title}>

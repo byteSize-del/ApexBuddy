@@ -24,7 +24,3 @@ export function getSupabaseBrowserClient(): SupabaseClient {
   });
   return browserClient;
 }
-
-export function isSupabaseConfigured(): boolean {
-  return getSupabaseEnv() !== null;
-}

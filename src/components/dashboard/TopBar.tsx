@@ -93,10 +93,7 @@ export function TopBar({
               >
                 {isLive ? (
                   <>
-                    <span className="relative flex h-1.5 w-1.5">
-                      <span className="animate-live-ping absolute inline-flex h-full w-full rounded-full bg-mint" />
-                      <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-mint" />
-                    </span>
+                    <span className="h-1.5 w-1.5 rounded-full bg-mint shadow-[0_0_8px_rgba(0,229,160,0.8)]" />
                     Live
                   </>
                 ) : (

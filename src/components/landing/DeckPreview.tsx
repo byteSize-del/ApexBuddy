@@ -4,12 +4,8 @@ import { cn } from "@/lib/utils";
 function Equalizer({ className = "" }: { className?: string }) {
   return (
     <span className={cn("flex h-3.5 items-end gap-[3px]", className)} aria-hidden="true">
-      {[0, 0.25, 0.5, 0.15, 0.4].map((delay, i) => (
-        <span
-          key={i}
-          className="eq-bar h-full w-[3px] rounded-full bg-current"
-          style={{ animationDelay: `${delay}s`, height: `${[60, 100, 75, 90, 55][i]}%` }}
-        />
+      {[60, 100, 75, 90, 55].map((pct, i) => (
+        <span key={i} className="w-[3px] rounded-full bg-current" style={{ height: `${pct}%` }} />
       ))}
     </span>
   );
@@ -41,10 +37,7 @@ export function DeckPreview() {
             ApexBuddy // Live Deck
           </span>
           <span className="inline-flex items-center gap-1.5 rounded-full border border-volt/40 bg-volt/10 px-2 py-1 font-mono text-[9px] font-semibold uppercase tracking-[0.16em] text-volt">
-            <span className="relative flex h-1.5 w-1.5">
-              <span className="animate-live-ping absolute inline-flex h-full w-full rounded-full bg-volt" />
-              <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-volt" />
-            </span>
+            <span className="h-1.5 w-1.5 rounded-full bg-volt" />
             On Air
           </span>
         </div>

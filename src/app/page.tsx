@@ -113,10 +113,7 @@ export default async function LandingPage({ searchParams }: LandingProps) {
       >
         <div className="animate-fade-up">
           <div className="inline-flex items-center gap-2 rounded-full border border-line bg-surface/80 px-3 py-1.5">
-            <span className="relative flex h-1.5 w-1.5">
-              <span className="animate-live-ping absolute inline-flex h-full w-full rounded-full bg-mint" />
-              <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-mint" />
-            </span>
+            <span className="h-1.5 w-1.5 rounded-full bg-mint" />
             <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-muted">
               YouTube Live × OBS Studio
             </span>
@@ -351,12 +348,8 @@ export default async function LandingPage({ searchParams }: LandingProps) {
                   <p className="font-mono text-[9px] uppercase tracking-[0.16em] text-volt">Hype</p>
                   <p className="mt-1 font-mono text-[13px] font-bold">!airhorn</p>
                   <span className="mt-3 flex h-3 items-end gap-[3px] text-volt">
-                    {[0, 0.2, 0.4, 0.1].map((d, i) => (
-                      <span
-                        key={i}
-                        className="eq-bar h-full w-[3px] rounded-full bg-current"
-                        style={{ animationDelay: `${d}s`, height: `${[50, 100, 70, 85][i]}%` }}
-                      />
+                    {[50, 100, 70, 85].map((pct, i) => (
+                      <span key={i} className="w-[3px] rounded-full bg-current" style={{ height: `${pct}%` }} />
                     ))}
                   </span>
                 </div>
