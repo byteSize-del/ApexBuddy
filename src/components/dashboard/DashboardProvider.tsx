@@ -18,6 +18,7 @@ import { MUTE_STORAGE_KEY, SOUNDS_BUCKET } from "@/lib/constants";
 import { CooldownLedger, type CooldownReservation } from "@/lib/cooldowns";
 import { POINTS_LIMITS, viewerKeyFor } from "@/lib/points";
 import { OVERLAY_EVENTS, overlayChannelName } from "@/lib/realtime";
+import { connectRelayChannel } from "@/lib/realtime-connection";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import type {
   AdjustPointsInput,
@@ -401,46 +402,25 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
     if (!key) return;
 
     const supabase = getSupabaseBrowserClient();
-    let disposed = false;
-    let channel: RealtimeChannel | null = null;
-    let retryTimer: number | null = null;
-    let failures = 0;
-
-    const connect = () => {
-      if (disposed) return;
-      if (channel) {
+    const relay = connectRelayChannel<RealtimeChannel>({
+      create: () =>
+        supabase.channel(overlayChannelName(key), {
+          // Private channel: Realtime Authorization RLS policies (0004) decide who may
+          // publish (the signed-in owner) and who may subscribe (the OBS overlay key).
+          config: { private: true, broadcast: { self: false, ack: false } },
+        }),
+      dispose: (channel) => {
         void supabase.removeChannel(channel);
-        channel = null;
-      }
-      setBroadcastStatus("connecting");
-      const next = supabase.channel(overlayChannelName(key), {
-        // Private channel: Realtime Authorization RLS policies (0004) decide who may
-        // publish (the signed-in owner) and who may subscribe (the OBS overlay key).
-        config: { private: true, broadcast: { self: false, ack: false } },
-      });
-      channel = next;
-      channelRef.current = next;
-
-      next.subscribe((status) => {
-        if (disposed || channelRef.current !== next) return;
-        if (status === "SUBSCRIBED") {
-          failures = 0;
-          setBroadcastStatus("live");
-        } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
-          setBroadcastStatus("offline");
-          failures += 1;
-          if (retryTimer) window.clearTimeout(retryTimer);
-          retryTimer = window.setTimeout(() => connect(), Math.min(1500 * failures + 500, 8000));
-        }
-      });
-    };
-
-    connect();
+      },
+      onStatus: setBroadcastStatus,
+      onChannel: (channel) => {
+        channelRef.current = channel;
+      },
+      retryDelayMs: (failures) => Math.min(1500 * failures + 500, 8000),
+    });
 
     return () => {
-      disposed = true;
-      if (retryTimer) window.clearTimeout(retryTimer);
-      if (channel) void supabase.removeChannel(channel);
+      relay.dispose();
       channelRef.current = null;
     };
   }, [profile?.overlay_key]);

@@ -6,6 +6,7 @@ import type { RealtimeChannel } from "@supabase/supabase-js";
 import { AudioLines, Coins, Square, Trophy, Zap } from "lucide-react";
 import { effectiveVolume, getChimeUrl, SoundBoardPlayer } from "@/lib/audio";
 import { isValidOverlayKey, OVERLAY_EVENTS, overlayChannelName } from "@/lib/realtime";
+import { connectRelayChannel } from "@/lib/realtime-connection";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import type {
   OverlayConfig,
@@ -319,75 +320,53 @@ export function OverlayExperience() {
     if (!key) return;
 
     const supabase = getSupabaseBrowserClient();
-    let disposed = false;
-    let channel: RealtimeChannel | null = null;
-    let retryTimer: number | null = null;
-    let failures = 0;
-
-    const connect = () => {
-      if (disposed) return;
-      if (channel) {
-        void supabase.removeChannel(channel);
-        channel = null;
-      }
-
-      const next = supabase.channel(overlayChannelName(key), {
-        // Private channel: 0004 RLS policies allow the anonymous overlay to read
-        // broadcasts for an existing overlay key, and only the owner to publish.
-        config: { private: true, broadcast: { self: false, ack: false } },
-      });
-      channel = next;
-
-      next
-        .on("broadcast", { event: OVERLAY_EVENTS.PLAY_SOUND }, (message) => {
-          handlePlay(message.payload as PlaySoundPayload);
-        })
-        .on("broadcast", { event: OVERLAY_EVENTS.STOP_ALL }, (message) => {
-          handleStopAll(message.payload as StopAllPayload);
-        })
-        .on("broadcast", { event: OVERLAY_EVENTS.TEST_SOUND }, (message) => {
-          handleTest((message.payload ?? undefined) as TestSoundPayload | undefined);
-        })
-        .on("broadcast", { event: OVERLAY_EVENTS.CONFIG_CHANGED }, () => {
-          void loadConfig();
-          scheduleLeaderboardReload();
-        })
-        .on("broadcast", { event: OVERLAY_EVENTS.POINTS_DENIED }, (message) => {
-          handleDenied((message.payload ?? undefined) as PointsDeniedPayload | undefined);
-        })
-        .on("broadcast", { event: OVERLAY_EVENTS.POINTS_UPDATED }, () => {
-          scheduleLeaderboardReload();
+    const relay = connectRelayChannel<RealtimeChannel>({
+      create: () => {
+        const next = supabase.channel(overlayChannelName(key), {
+          // Private channel: 0004 RLS policies allow the anonymous overlay to read
+          // broadcasts for an existing overlay key, and only the owner to publish.
+          config: { private: true, broadcast: { self: false, ack: false } },
         });
-
-      next.subscribe((status) => {
-        if (disposed || channel !== next) return;
-        if (status === "SUBSCRIBED") {
-          failures = 0;
+        next
+          .on("broadcast", { event: OVERLAY_EVENTS.PLAY_SOUND }, (message) => {
+            handlePlay(message.payload as PlaySoundPayload);
+          })
+          .on("broadcast", { event: OVERLAY_EVENTS.STOP_ALL }, (message) => {
+            handleStopAll(message.payload as StopAllPayload);
+          })
+          .on("broadcast", { event: OVERLAY_EVENTS.TEST_SOUND }, (message) => {
+            handleTest((message.payload ?? undefined) as TestSoundPayload | undefined);
+          })
+          .on("broadcast", { event: OVERLAY_EVENTS.CONFIG_CHANGED }, () => {
+            void loadConfig();
+            scheduleLeaderboardReload();
+          })
+          .on("broadcast", { event: OVERLAY_EVENTS.POINTS_DENIED }, (message) => {
+            handleDenied((message.payload ?? undefined) as PointsDeniedPayload | undefined);
+          })
+          .on("broadcast", { event: OVERLAY_EVENTS.POINTS_UPDATED }, () => {
+            scheduleLeaderboardReload();
+          });
+        return next;
+      },
+      dispose: (channel) => {
+        void supabase.removeChannel(channel);
+      },
+      onStatus: (status) => {
+        if (status === "live") {
           // Refresh config on every (re)connect so edits made while offline are picked up.
           void loadConfig();
           void loadLeaderboard();
-        } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
-          failures += 1;
-          if (retryTimer) window.clearTimeout(retryTimer);
-          retryTimer = window.setTimeout(connect, Math.min(1000 * failures + 400, 8000));
         }
-      });
-    };
+      },
+    });
 
-    connect();
-
-    const onOnline = () => {
-      if (disposed) return;
-      if (retryTimer) window.clearTimeout(retryTimer);
-      connect();
-    };
+    const onOnline = () => relay.reconnect();
     window.addEventListener("online", onOnline);
 
     return () => {
-      disposed = true;
       window.removeEventListener("online", onOnline);
-      if (retryTimer) window.clearTimeout(retryTimer);
-      if (channel) void supabase.removeChannel(channel);
+      relay.dispose();
     };
   }, [key, handlePlay, handleStopAll, handleTest, handleDenied, loadConfig, loadLeaderboard, scheduleLeaderboardReload]);
 
