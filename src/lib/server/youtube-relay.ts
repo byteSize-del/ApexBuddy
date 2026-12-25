@@ -11,6 +11,7 @@ export const RELAY_RATE_LIMIT = { bucket: "youtube_relay", limit: 240, windowSec
 export const ALLOWED_YOUTUBE_ENDPOINTS = new Set([
   "channels",
   "liveBroadcasts",
+  "playlistItems",
   "videos",
   "liveChat/messages",
 ]);

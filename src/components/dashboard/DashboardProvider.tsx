@@ -448,25 +448,74 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
     if (!key) return;
 
     const supabase = getSupabaseBrowserClient();
-    const relay = connectRelayChannel<RealtimeChannel>({
-      create: () =>
-        supabase.channel(overlayChannelName(key), {
-          // Private channel: Realtime Authorization RLS policies (0004) decide who may
-          // publish (the signed-in owner) and who may subscribe (the OBS overlay key).
-          config: { private: true, broadcast: { self: false, ack: false } },
-        }),
-      dispose: (channel) => {
-        void supabase.removeChannel(channel);
-      },
-      onStatus: setBroadcastStatus,
-      onChannel: (channel) => {
-        channelRef.current = channel;
-      },
-      retryDelayMs: (failures) => Math.min(1500 * failures + 500, 8000),
+    let cancelled = false;
+    let live = false;
+    let relay: ReturnType<typeof connectRelayChannel<RealtimeChannel>> | null = null;
+    let lastLoggedError = "";
+
+    const { data: authSub } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (session?.access_token) {
+        void supabase.realtime.setAuth(session.access_token);
+      }
     });
 
+    const start = async () => {
+      // Ensure Realtime has the latest JWT before joining a private RLS-protected channel.
+      try {
+        const {
+          data: { session },
+        } = await supabase.auth.getSession();
+        if (session?.access_token) await supabase.realtime.setAuth(session.access_token);
+      } catch {
+        /* continue — Realtime will use whatever auth token it already holds */
+      }
+      if (cancelled) return;
+
+      relay = connectRelayChannel<RealtimeChannel>({
+        create: () =>
+          supabase.channel(overlayChannelName(key), {
+            // Private channel: Realtime Authorization RLS policies (0004) decide who may
+            // publish (the signed-in owner) and who may subscribe (the OBS overlay key).
+            config: { private: true, broadcast: { self: false, ack: false } },
+          }),
+        dispose: async (channel) => {
+          await supabase.removeChannel(channel);
+        },
+        onStatus: (status) => {
+          live = status === "live";
+          if (live) lastLoggedError = "";
+          setBroadcastStatus(status);
+        },
+        onError: (status, err) => {
+          const detail = err instanceof Error ? err.message : String(err ?? status);
+          if (detail !== lastLoggedError) {
+            lastLoggedError = detail;
+            console.warn(`[ApexBuddy] OBS relay ${status}:`, detail);
+          }
+        },
+        onChannel: (channel) => {
+          channelRef.current = channel;
+        },
+      });
+    };
+
+    const onOnline = () => {
+      if (!live) relay?.reconnect();
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible" && !live) relay?.reconnect();
+    };
+
+    window.addEventListener("online", onOnline);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    void start();
+
     return () => {
-      relay.dispose();
+      cancelled = true;
+      window.removeEventListener("online", onOnline);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      authSub.subscription.unsubscribe();
+      relay?.dispose();
       channelRef.current = null;
     };
   }, [profile?.overlay_key]);

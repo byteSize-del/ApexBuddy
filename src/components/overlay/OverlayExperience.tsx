@@ -320,6 +320,9 @@ export function OverlayExperience() {
     if (!key) return;
 
     const supabase = getSupabaseBrowserClient();
+    let live = false;
+    let lastLoggedError = "";
+
     const relay = connectRelayChannel<RealtimeChannel>({
       create: () => {
         const next = supabase.channel(overlayChannelName(key), {
@@ -349,23 +352,39 @@ export function OverlayExperience() {
           });
         return next;
       },
-      dispose: (channel) => {
-        void supabase.removeChannel(channel);
+      dispose: async (channel) => {
+        await supabase.removeChannel(channel);
       },
       onStatus: (status) => {
-        if (status === "live") {
+        live = status === "live";
+        if (live) {
+          lastLoggedError = "";
           // Refresh config on every (re)connect so edits made while offline are picked up.
           void loadConfig();
           void loadLeaderboard();
         }
       },
+      onError: (status, err) => {
+        const detail = err instanceof Error ? err.message : String(err ?? status);
+        if (detail !== lastLoggedError) {
+          lastLoggedError = detail;
+          console.warn(`[ApexBuddy overlay] Realtime ${status}:`, detail);
+        }
+      },
     });
 
-    const onOnline = () => relay.reconnect();
+    const onOnline = () => {
+      if (!live) relay.reconnect();
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible" && !live) relay.reconnect();
+    };
     window.addEventListener("online", onOnline);
+    document.addEventListener("visibilitychange", onVisibilityChange);
 
     return () => {
       window.removeEventListener("online", onOnline);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
       relay.dispose();
     };
   }, [key, handlePlay, handleStopAll, handleTest, handleDenied, loadConfig, loadLeaderboard, scheduleLeaderboardReload]);

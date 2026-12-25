@@ -26,6 +26,21 @@ const call = (deps: YouTubeRelayDeps, path = ["channels"], query = "part=snippet
   handleYouTubeRelay({ segments: path, searchParams: new URLSearchParams(query) }, deps);
 
 describe("YouTube relay core", () => {
+  it("forwards allowlisted playlistItems GET requests for uploads-playlist fallback", async () => {
+    const fetchUpstream = vi.fn(async (): Promise<UpstreamResponse> => ({
+      status: 200,
+      body: '{"items":[]}',
+      contentType: "application/json",
+    }));
+    const deps = makeDeps({ fetchUpstream });
+    const result = await call(deps, ["playlistItems"], "part=contentDetails&playlistId=UUabc123&maxResults=5");
+    expect(result.status).toBe(200);
+    const [url] = fetchUpstream.mock.calls[0] as unknown as [string, string];
+    expect(url).toBe(
+      "https://www.googleapis.com/youtube/v3/playlistItems?part=contentDetails&playlistId=UUabc123&maxResults=5",
+    );
+  });
+
   it("rejects endpoints outside the read-only allowlist", async () => {
     const deps = makeDeps();
     const result = await call(deps, ["search"]);

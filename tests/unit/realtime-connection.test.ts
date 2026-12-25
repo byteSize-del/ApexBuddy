@@ -8,17 +8,17 @@ import {
 
 class FakeChannel implements RelayChannel {
   disposed = false;
-  private callback: ((status: string) => void) | null = null;
+  private callback: ((status: string, err?: unknown) => void) | null = null;
 
   constructor(readonly id: number) {}
 
-  subscribe(callback: (status: string) => void) {
+  subscribe(callback: (status: string, err?: unknown) => void) {
     this.callback = callback;
     return this;
   }
 
-  emit(status: string) {
-    this.callback?.(status);
+  emit(status: string, err?: unknown) {
+    this.callback?.(status, err);
   }
 }
 
@@ -131,9 +131,9 @@ describe("connectRelayChannel", () => {
     expect(h.channels[3].disposed).toBe(false);
   });
 
-  it("caps the default backoff at 8 seconds", () => {
-    expect([1, 2, 3, 4, 5, 6, 7, 8, 9, 50].map(defaultRelayRetryDelayMs)).toEqual([
-      1400, 2400, 3400, 4400, 5400, 6400, 7400, 8000, 8000, 8000,
+  it("caps exponential backoff at 30 seconds", () => {
+    expect([1, 2, 3, 4, 5, 6, 7, 50].map(defaultRelayRetryDelayMs)).toEqual([
+      1500, 3000, 6000, 12000, 24000, 30000, 30000, 30000,
     ]);
   });
 
@@ -203,5 +203,75 @@ describe("connectRelayChannel", () => {
     expect(h.channels).toHaveLength(2);
     expect(h.statuses).toEqual(["connecting", "connecting", "live"]);
     expect(h.channels[1].disposed).toBe(false);
+  });
+
+  it("waits for async dispose() before creating the replacement channel", async () => {
+    const channels: FakeChannel[] = [];
+    const errors: Array<{ status: string; error?: unknown }> = [];
+    let resolveDispose!: () => void;
+
+    const relay = connectRelayChannel<FakeChannel>({
+      create: () => {
+        const channel = new FakeChannel(channels.length + 1);
+        channels.push(channel);
+        return channel;
+      },
+      dispose: (channel) => {
+        channel.disposed = true;
+        return new Promise<void>((resolve) => {
+          resolveDispose = resolve;
+        });
+      },
+      onError: (status, error) => errors.push({ status, error }),
+    });
+
+    const failure = new Error("Unauthorized");
+    channels[0].emit("CHANNEL_ERROR", failure);
+    expect(errors).toEqual([{ status: "CHANNEL_ERROR", error: failure }]);
+    expect(channels).toHaveLength(1);
+
+    relay.reconnect();
+    // channel 0 is already detached, and channel 1 must NOT be created while dispose is pending.
+    expect(channels).toHaveLength(1);
+
+    resolveDispose();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(channels).toHaveLength(2);
+
+    channels[1].emit("SUBSCRIBED");
+    relay.dispose();
+  });
+
+  it("proceeds after disposeTimeoutMs if async dispose() hangs and cancels cleanly on unmount", async () => {
+    const channels: FakeChannel[] = [];
+    const onError = vi.fn();
+
+    const relay = connectRelayChannel<FakeChannel>({
+      create: () => {
+        const channel = new FakeChannel(channels.length + 1);
+        channels.push(channel);
+        return channel;
+      },
+      dispose: (channel) => {
+        channel.disposed = true;
+        return new Promise(() => {
+          /* intentionally never settles */
+        });
+      },
+      onError,
+      disposeTimeoutMs: 500,
+    });
+
+    relay.reconnect();
+    expect(channels).toHaveLength(1);
+
+    await vi.advanceTimersByTimeAsync(500);
+    expect(channels).toHaveLength(2);
+
+    // If disposed while waiting for teardown, no replacement channel is created.
+    relay.reconnect();
+    relay.dispose();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(channels).toHaveLength(2);
   });
 });

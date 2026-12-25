@@ -123,7 +123,10 @@ async function ytFetch<T>(
     );
   }
 
-  if (res.status === 401) throw new YouTubeAuthError();
+  if (res.status === 401) {
+    cachedUploadsPlaylistId = null;
+    throw new YouTubeAuthError();
+  }
 
   if (!res.ok) {
     let reason: string | null = null;
@@ -184,28 +187,146 @@ export async function fetchMyChannel(): Promise<LinkedChannel | null> {
 
 /* ── Live broadcast detection ─────────────────────────────────────────────── */
 
+interface LiveBroadcastItem {
+  id: string;
+  snippet?: { title?: string; liveChatId?: string };
+  status?: { lifeCycleStatus?: string };
+}
+
 interface LiveBroadcastListResponse {
+  items?: LiveBroadcastItem[];
+}
+
+interface ChannelUploadsResponse {
   items?: Array<{
-    id: string;
-    snippet?: { title?: string; liveChatId?: string };
+    contentDetails?: { relatedPlaylists?: { uploads?: string } };
   }>;
 }
 
-/** liveBroadcasts.list?part=snippet&broadcastStatus=active&mine=true */
-export async function fetchActiveBroadcast(): Promise<ActiveBroadcast | null> {
-  const data = await ytFetch<LiveBroadcastListResponse>("liveBroadcasts", {
-    part: "snippet",
-    broadcastStatus: "active",
-    mine: "true",
-    maxResults: "5",
+interface PlaylistItemsResponse {
+  items?: Array<{
+    contentDetails?: { videoId?: string };
+  }>;
+}
+
+const LIFE_CYCLE_PRIORITY: Record<string, number> = {
+  live: 0,
+  liveStarting: 1,
+  testing: 2,
+};
+
+let cachedUploadsPlaylistId: string | null = null;
+
+/** Clears cached YouTube channel metadata (e.g. on sign-out or token change). */
+export function resetYouTubeDiscoveryCache(): void {
+  cachedUploadsPlaylistId = null;
+}
+
+function pickBroadcast(
+  items: LiveBroadcastItem[] | undefined,
+  options?: { requireActiveLifeCycle?: boolean },
+): ActiveBroadcast | null {
+  const candidates = (items ?? []).filter((item) => {
+    if (!item.snippet?.liveChatId) return false;
+    const state = item.status?.lifeCycleStatus ?? "";
+    if (options?.requireActiveLifeCycle) return state in LIFE_CYCLE_PRIORITY;
+    return state !== "complete" && state !== "revoked";
   });
-  const hit = (data.items ?? []).find((item) => item.snippet?.liveChatId);
-  if (!hit?.snippet?.liveChatId) return null;
+  if (candidates.length === 0) return null;
+  candidates.sort(
+    (a, b) =>
+      (LIFE_CYCLE_PRIORITY[a.status?.lifeCycleStatus ?? ""] ?? 9) -
+      (LIFE_CYCLE_PRIORITY[b.status?.lifeCycleStatus ?? ""] ?? 9),
+  );
+  const hit = candidates[0];
   return {
     videoId: hit.id,
-    title: hit.snippet.title?.trim() || "Live broadcast",
-    liveChatId: hit.snippet.liveChatId,
+    title: hit.snippet?.title?.trim() || "Live broadcast",
+    liveChatId: hit.snippet!.liveChatId!,
   };
+}
+
+/** Fallback: inspect the authenticated channel's newest uploads via videos.list (2–3 units). */
+async function findLiveViaUploadsPlaylist(): Promise<ActiveBroadcast | null> {
+  if (!cachedUploadsPlaylistId) {
+    const channelData = await ytFetch<ChannelUploadsResponse>("channels", {
+      part: "contentDetails",
+      mine: "true",
+    });
+    const uploads = channelData.items?.[0]?.contentDetails?.relatedPlaylists?.uploads?.trim();
+    if (!uploads) return null;
+    cachedUploadsPlaylistId = uploads;
+  }
+
+  const playlistData = await ytFetch<PlaylistItemsResponse>("playlistItems", {
+    part: "contentDetails",
+    playlistId: cachedUploadsPlaylistId,
+    maxResults: "5",
+  });
+  const ids = (playlistData.items ?? [])
+    .map((item) => item.contentDetails?.videoId?.trim() ?? "")
+    .filter((id) => VIDEO_ID_RE.test(id));
+  if (ids.length === 0) return null;
+
+  const videosData = await ytFetch<VideoListResponse>("videos", {
+    part: "snippet,liveStreamingDetails",
+    id: ids.join(","),
+  });
+  const candidates = (videosData.items ?? []).filter(
+    (video) => video.liveStreamingDetails?.activeLiveChatId && !video.liveStreamingDetails?.actualEndTime,
+  );
+  if (candidates.length === 0) return null;
+
+  const liveNow = candidates.find((video) => video.snippet?.liveBroadcastContent === "live") ?? candidates[0];
+  return {
+    videoId: liveNow.id,
+    title: liveNow.snippet?.title?.trim() || "Live broadcast",
+    liveChatId: liveNow.liveStreamingDetails!.activeLiveChatId!,
+  };
+}
+
+/**
+ * Finds the authenticated streamer's active livestream without violating YouTube's
+ * rule that `broadcastStatus` and `mine` are mutually exclusive filters on
+ * `liveBroadcasts.list`:
+ *   1. `broadcastStatus=active` (prefers live → liveStarting → testing)
+ *   2. `broadcastStatus=upcoming` (only items already in live / liveStarting / testing)
+ *   3. Channel uploads playlist → `videos.list` (catches instant/mobile streams)
+ */
+export async function fetchActiveBroadcast(): Promise<ActiveBroadcast | null> {
+  let primaryError: unknown = null;
+
+  try {
+    const active = await ytFetch<LiveBroadcastListResponse>("liveBroadcasts", {
+      part: "snippet,status",
+      broadcastStatus: "active",
+      maxResults: "10",
+    });
+    const hit = pickBroadcast(active.items);
+    if (hit) return hit;
+
+    const upcoming = await ytFetch<LiveBroadcastListResponse>("liveBroadcasts", {
+      part: "snippet,status",
+      broadcastStatus: "upcoming",
+      maxResults: "10",
+    });
+    const transitioning = pickBroadcast(upcoming.items, { requireActiveLifeCycle: true });
+    if (transitioning) return transitioning;
+  } catch (err) {
+    if (err instanceof YouTubeAuthError) throw err;
+    primaryError = err;
+  }
+
+  try {
+    const viaUploads = await findLiveViaUploadsPlaylist();
+    if (viaUploads) return viaUploads;
+  } catch (err) {
+    if (err instanceof YouTubeAuthError) throw err;
+    if (!primaryError) primaryError = err;
+  }
+
+  if (primaryError) throw primaryError;
+  return null;
 }
 
 interface VideoListResponse {
