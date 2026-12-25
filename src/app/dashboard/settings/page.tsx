@@ -37,6 +37,14 @@ import { cn, formatCompactNumber } from "@/lib/utils";
 
 const COOLDOWN_PRESETS = [0, 2, 5, 10, 30] as const;
 const VIEWER_COOLDOWN_PRESETS = [0, 5, 15, 30, 60] as const;
+const WHOLE_NUMBER_RE = /^\d+$/;
+
+function parseWholeNumber(raw: string, min: number, max: number): number | null {
+  const trimmed = raw.trim();
+  if (!WHOLE_NUMBER_RE.test(trimmed)) return null;
+  const value = Number(trimmed);
+  return Number.isInteger(value) && value >= min && value <= max ? value : null;
+}
 
 export default function SettingsPage() {
   const {
@@ -599,13 +607,6 @@ function PointsSettingsCard() {
     };
   }, []);
 
-  function parseWholeNumber(raw: string, min: number, max: number): number | null {
-    const trimmed = raw.trim();
-    if (!/^\d+$/.test(trimmed)) return null;
-    const value = Number(trimmed);
-    return Number.isInteger(value) && value >= min && value <= max ? value : null;
-  }
-
   const parsedPerMessage = parseWholeNumber(perMessage, 0, POINTS_LIMITS.MAX_PER_MESSAGE);
   const parsedCooldownSec = parseWholeNumber(cooldownSec, 0, POINTS_LIMITS.MAX_COOLDOWN_SEC);
   const parsedStartingBalance = parseWholeNumber(startingBalance, 0, POINTS_LIMITS.MAX_STARTING_BALANCE);
@@ -925,8 +926,8 @@ function CooldownControl({
   }, []);
 
   const trimmed = draft.trim();
-  const parsed = /^\d+$/.test(trimmed) ? Number(trimmed) : NaN;
-  const valid = Number.isInteger(parsed) && parsed >= 0 && parsed <= max;
+  const parsed = parseWholeNumber(trimmed, 0, max) ?? NaN;
+  const valid = Number.isInteger(parsed);
   const dirty = trimmed !== String(value);
 
   async function save(seconds: number) {

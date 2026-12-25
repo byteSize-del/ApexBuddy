@@ -72,16 +72,23 @@ Built with **Next.js 15 (App Router) + TypeScript + Tailwind CSS v4 + Supabase**
 ```
 Apex-Buddy/
 ├─ .env.local.example              # Public env vars (Supabase + optional contact email) — copy to .env.local
+├─ .gitattributes                  # Line-ending rules for scripts and source files
+├─ .gitignore                      # Excludes build caches, secrets, .vercel/, .amplify/, backups/
 ├─ .github/workflows/
 │  ├─ ci.yml                       # Typecheck + unit tests + production build + Playwright E2E (Chromium)
 │  ├─ backup.yml                   # Daily encrypted pg_dump artifact + optional throwaway restore test
 │  └─ deploy.yml                   # Vercel production deploy → health/ready gate → auto-rollback
+├─ LICENSE                         # Repository license
+├─ amplify.jsonc                   # AWS Amplify Gen 3 hosting configuration
 ├─ next.config.ts
 ├─ package.json
 ├─ postcss.config.mjs
 ├─ tsconfig.json
 ├─ playwright.config.ts            # E2E + responsive/CLS checks (system Edge locally, Chromium in CI)
 ├─ vitest.config.mts               # Unit / integration tests
+├─ public/
+│  ├─ google819d7a32bfea1003.html  # Google Search Console verification file
+│  └─ google883f88c376cb52d4.html  # Second Google Search Console verification file
 ├─ scripts/
 │  ├─ load-check.mjs               # Dependency-free P95 latency + error budget check (health/ready/relay)
 │  ├─ wait-for-health.mjs          # Polls /api/health + /api/ready after a deploy
@@ -91,7 +98,7 @@ Apex-Buddy/
 │  ├─ pg-env.mjs                   # Connection URI → libpq env vars (keeps password out of argv)
 │  └─ verify-sql-permissions.sql   # Read-only SQL Editor audit: RLS, grants, functions, policies
 ├─ tests/
-│  ├─ unit/                        # Vitest: security headers, relay, cookies, points, cooldowns, health, logger, 0004
+│  ├─ unit/                        # Vitest: security headers, relay, cookies, points, cooldowns, health, logger, avatar, realtime-connection, 0004
 │  └─ e2e/                         # Playwright: mock Supabase, dashboard flows, responsive/CLS, API guard rails
 ├─ supabase/
 │  └─ migrations/
@@ -138,20 +145,23 @@ Apex-Buddy/
    │  │  ├─ Sidebar.tsx, TopBar.tsx, MobileNav.tsx
    │  │  ├─ ListenerCard.tsx       # YouTube listener controls, manual override, live feed
    │  │  ├─ SoundboardDeck.tsx, PadButton.tsx
-   │  │  └─ CommandModal.tsx       # Create/edit command, upload or URL, preview
+   │  │  ├─ CommandModal.tsx       # Create/edit command, upload or URL, preview (lazy-loaded)
+   │  │  └─ AdjustPointsModal.tsx  # Manual viewer points add/deduct modal (lazy-loaded)
    │  ├─ overlay/OverlayExperience.tsx  # Overlay logic: config, preload, toasts, reconnect
-   │  └─ ui/                       # Fader, Modal, ConfirmDialog, CopyButton, Toggle
+   │  └─ ui/                       # ChannelAvatar, Fader, Modal, ConfirmDialog, CopyButton, Toggle
    ├─ hooks/
    │  ├─ useYouTubeListener.ts     # Auto-detect / manual resolve / chat polling state machine
    │  └─ useOverlayUrl.ts
    └─ lib/
       ├─ audio.ts                  # effectiveVolume(), SoundBoardPlayer, synthesized test chime
       ├─ auth.ts                   # signInWithGoogle() (scopes + PKCE), signOut() via /auth/signout
+      ├─ avatar.ts                 # Avatar URL normalization, metadata fallback, initials helper
       ├─ constants.ts              # Bucket name, scope, cookie + limit constants
       ├─ cooldowns.ts              # Pure 4-layer cooldown ledger with reservation + rollback
       ├─ legal.ts                  # Policy registry, contact email, last-updated date, external links
       ├─ points.ts                 # Points defaults/limits, viewer key + formatting helpers
       ├─ realtime.ts               # Channel name + event names
+      ├─ realtime-connection.ts    # Resilient Realtime Broadcast channel supervisor
       ├─ search.ts                 # sanitizeSearch() shared by log + points search
       ├─ security-headers.ts       # CSP + security headers used by next.config.ts
       ├─ supabase/client.ts        # Browser client (anon key only, 10s fetch timeout)

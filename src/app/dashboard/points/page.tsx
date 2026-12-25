@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import {
   AlertTriangle,
   Check,
@@ -20,19 +21,22 @@ import {
   X,
 } from "lucide-react";
 import { useDashboard } from "@/components/dashboard/DashboardProvider";
-import { Modal } from "@/components/ui/Modal";
+import { initialsOf } from "@/lib/avatar";
 import {
-  POINTS_LIMITS,
   formatPoints,
   isMissingRpcError,
   parseViewerPointsStats,
-  viewerKeyForName,
   viewerSearchOrFilter,
 } from "@/lib/points";
 import { sanitizeSearch } from "@/lib/search";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import type { AdjustPointsResult, ViewerPoints, ViewerPointsStats } from "@/lib/types";
 import { cn, formatClock } from "@/lib/utils";
+
+const AdjustPointsModal = dynamic(
+  () => import("@/components/dashboard/AdjustPointsModal").then((mod) => mod.AdjustPointsModal),
+  { ssr: false },
+);
 
 const PAGE_SIZE = 25;
 const LEADERBOARD_SIZE = 10;
@@ -48,9 +52,6 @@ interface PointsListData {
   query: string;
 }
 
-const INPUT_CLASS =
-  "h-10 w-full rounded-xl border border-line bg-obsidian/70 px-3 text-sm text-ink placeholder:text-muted/70 transition focus:border-volt/60 focus:outline-none focus:ring-1 focus:ring-volt/30";
-
 function pointsErrorMessage(err: unknown): string {
   const raw = err as { code?: string; message?: string } | null;
   const message = raw?.message ?? (err instanceof Error ? err.message : "");
@@ -59,17 +60,6 @@ function pointsErrorMessage(err: unknown): string {
     return "The viewer_points table wasn’t found. Run supabase/migrations/0002_points.sql in the Supabase SQL Editor, then refresh.";
   }
   return message || "Could not load viewer points. Check your connection and try again.";
-}
-
-function initialsOf(value: string): string {
-  const words = value
-    .replace(/[^a-zA-Z0-9 ]/g, " ")
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean);
-  if (words.length === 0) return "AB";
-  if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
-  return `${words[0][0]}${words[1][0]}`.toUpperCase();
 }
 
 function rankBadgeClass(index: number): string {
@@ -85,6 +75,7 @@ export default function PointsPage() {
 
   const [data, setData] = useState<PointsListData>({ rows: [], totalCount: 0, page: 0, query: "" });
   const [stats, setStats] = useState<ViewerPointsStats | null>(null);
+  const [summaryLoaded, setSummaryLoaded] = useState(false);
   const [statsFallback, setStatsFallback] = useState(false);
   const [fallbackViewerCount, setFallbackViewerCount] = useState<number | null>(null);
   const [topViewers, setTopViewers] = useState<ViewerPoints[]>([]);
@@ -100,12 +91,14 @@ export default function PointsPage() {
   const [debouncedPointsVersion, setDebouncedPointsVersion] = useState(pointsVersion);
 
   const [adjustOpen, setAdjustOpen] = useState(false);
+  const [adjustMounted, setAdjustMounted] = useState(false);
   const [adjustTarget, setAdjustTarget] = useState<ViewerPoints | null>(null);
   const [adjustMode, setAdjustMode] = useState<"add" | "deduct">("add");
 
   const [notice, setNotice] = useState<string | null>(null);
   const noticeTimer = useRef<number | null>(null);
-  const requestSeq = useRef(0);
+  const pageRequestSeq = useRef(0);
+  const summaryRequestSeq = useRef(0);
 
   useEffect(() => {
     return () => {
@@ -131,13 +124,13 @@ export default function PointsPage() {
     return () => window.clearTimeout(timer);
   }, [pointsVersion, debouncedPointsVersion]);
 
-  /* Server-side page + whole-table stats RPC + top-10 leaderboard, fetched in parallel. */
+  /* Paginated/filtered viewer list: runs on search, page change, refresh or points updates. */
   useEffect(() => {
     if (!userId) {
       setLoading(false);
       return;
     }
-    const seq = ++requestSeq.current;
+    const seq = ++pageRequestSeq.current;
     const controller = new AbortController();
     const { signal } = controller;
     const pageIndex = page;
@@ -156,8 +149,38 @@ export default function PointsPage() {
         if (filter) pageQuery = pageQuery.or(filter);
         const from = pageIndex * PAGE_SIZE;
 
-        const [pageRes, statsRes, boardRes] = await Promise.all([
-          pageQuery.range(from, from + PAGE_SIZE - 1).abortSignal(signal),
+        const pageRes = await pageQuery.range(from, from + PAGE_SIZE - 1).abortSignal(signal);
+        if (signal.aborted || seq !== pageRequestSeq.current) return;
+        if (pageRes.error) throw pageRes.error;
+
+        const pageRows = (pageRes.data ?? []) as ViewerPoints[];
+        const totalCount = pageRes.count ?? pageRows.length;
+
+        setData({ rows: pageRows, totalCount, page: pageIndex, query: appliedQuery.trim() });
+        setHasLoaded(true);
+        setLoading(false);
+      } catch (err) {
+        if (signal.aborted || seq !== pageRequestSeq.current) return;
+        console.error("[ApexBuddy] viewer points load failed:", err);
+        setError(pointsErrorMessage(err));
+        setLoading(false);
+      }
+    })();
+
+    return () => controller.abort();
+  }, [userId, debouncedPointsVersion, reloadTick, appliedQuery, page]);
+
+  /* Whole-table stats RPC + top-10 leaderboard: skipped during search and pagination. */
+  useEffect(() => {
+    if (!userId) return;
+    const seq = ++summaryRequestSeq.current;
+    const controller = new AbortController();
+    const { signal } = controller;
+
+    void (async () => {
+      try {
+        const supabase = getSupabaseBrowserClient();
+        const [statsRes, boardRes] = await Promise.all([
           supabase.rpc("viewer_points_stats").abortSignal(signal),
           supabase
             .from("viewer_points")
@@ -168,11 +191,7 @@ export default function PointsPage() {
             .limit(LEADERBOARD_SIZE)
             .abortSignal(signal),
         ]);
-        if (signal.aborted || seq !== requestSeq.current) return;
-        if (pageRes.error) throw pageRes.error;
-
-        const pageRows = (pageRes.data ?? []) as ViewerPoints[];
-        const totalCount = pageRes.count ?? pageRows.length;
+        if (signal.aborted || seq !== summaryRequestSeq.current) return;
 
         // Whole-table totals come from viewer_points_stats() (migration 0004). If the
         // RPC isn't deployed yet, degrade to page totals + an exact viewer count.
@@ -202,7 +221,7 @@ export default function PointsPage() {
             if (signal.aborted) return;
             console.warn("[ApexBuddy] viewer count fallback failed:", countErr);
           }
-          if (signal.aborted || seq !== requestSeq.current) return;
+          if (signal.aborted || seq !== summaryRequestSeq.current) return;
         }
 
         if (boardRes.error) {
@@ -211,22 +230,19 @@ export default function PointsPage() {
           setTopViewers((boardRes.data ?? []) as ViewerPoints[]);
         }
 
-        setData({ rows: pageRows, totalCount, page: pageIndex, query: appliedQuery.trim() });
         setStats(nextStats);
         setStatsFallback(fallback);
         setFallbackViewerCount(fallback ? nextFallbackCount : null);
-        setHasLoaded(true);
-        setLoading(false);
+        setSummaryLoaded(true);
       } catch (err) {
-        if (signal.aborted || seq !== requestSeq.current) return;
-        console.error("[ApexBuddy] viewer points load failed:", err);
-        setError(pointsErrorMessage(err));
-        setLoading(false);
+        if (signal.aborted || seq !== summaryRequestSeq.current) return;
+        console.warn("[ApexBuddy] viewer points summary load failed:", err);
+        setSummaryLoaded(true);
       }
     })();
 
     return () => controller.abort();
-  }, [userId, debouncedPointsVersion, reloadTick, appliedQuery, page]);
+  }, [userId, debouncedPointsVersion, reloadTick]);
 
   const rows = data.rows;
   const displayedQuery = data.query;
@@ -247,19 +263,20 @@ export default function PointsPage() {
     );
   }, [rows]);
 
-  const statValues: ViewerPointsStats | null = initialLoading
-    ? null
-    : stats ?? {
-        viewer_count: fallbackViewerCount ?? data.totalCount,
-        with_points_count: 0,
-        total_points: pageTotals.balance,
-        total_earned: pageTotals.earned,
-        total_spent: pageTotals.spent,
-      };
+  const statValues: ViewerPointsStats | null =
+    initialLoading || !summaryLoaded
+      ? null
+      : stats ?? {
+          viewer_count: fallbackViewerCount ?? data.totalCount,
+          with_points_count: 0,
+          total_points: pageTotals.balance,
+          total_earned: pageTotals.earned,
+          total_spent: pageTotals.spent,
+        };
 
   const hasAnyViewers = statValues
     ? statValues.viewer_count > 0 || data.totalCount > 0 || topViewers.length > 0
-    : false;
+    : data.totalCount > 0 || topViewers.length > 0;
 
   const topPoints = topViewers[0]?.points ?? 1;
   const totalPages = Math.max(1, Math.ceil(data.totalCount / PAGE_SIZE));
@@ -298,6 +315,7 @@ export default function PointsPage() {
   function openAdjust(target: ViewerPoints | null, mode: "add" | "deduct") {
     setAdjustTarget(target);
     setAdjustMode(mode);
+    setAdjustMounted(true);
     setAdjustOpen(true);
   }
 
@@ -871,14 +889,16 @@ export default function PointsPage() {
       )}
 
       {/* Manual adjust modal */}
-      <AdjustPointsModal
-        open={adjustOpen}
-        target={adjustTarget}
-        initialMode={adjustMode}
-        existing={knownViewers}
-        onClose={() => setAdjustOpen(false)}
-        onApply={handleApplyPoints}
-      />
+      {adjustMounted && (
+        <AdjustPointsModal
+          open={adjustOpen}
+          target={adjustTarget}
+          initialMode={adjustMode}
+          existing={knownViewers}
+          onClose={() => setAdjustOpen(false)}
+          onApply={handleApplyPoints}
+        />
+      )}
     </div>
   );
 }
@@ -966,306 +986,5 @@ function PointsSkeleton() {
         </div>
       </section>
     </div>
-  );
-}
-
-function AdjustPointsModal({
-  open,
-  target,
-  initialMode,
-  existing,
-  onClose,
-  onApply,
-}: {
-  open: boolean;
-  target: ViewerPoints | null;
-  initialMode: "add" | "deduct";
-  existing: ViewerPoints[];
-  onClose: () => void;
-  onApply: (input: { viewerKey: string; displayName: string; delta: number }) => Promise<AdjustPointsResult>;
-}) {
-  const [mode, setMode] = useState<"add" | "deduct">(initialMode);
-  const [nameInput, setNameInput] = useState("");
-  const [amount, setAmount] = useState("25");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    setMode(initialMode);
-    setNameInput("");
-    setAmount(initialMode === "deduct" ? "25" : "50");
-    setBusy(false);
-    setError(null);
-  }, [open, initialMode, target?.viewer_key]);
-
-  const typedName = nameInput.trim().slice(0, 80);
-  const matched = target
-    ? target
-    : typedName
-      ? existing.find((row) => row.display_name.trim().toLowerCase() === typedName.toLowerCase()) ?? null
-      : null;
-  const resolvedName = target ? target.display_name : typedName || matched?.display_name || "";
-  const resolvedKey = target
-    ? target.viewer_key
-    : matched
-      ? matched.viewer_key
-      : typedName
-        ? viewerKeyForName(typedName)
-        : "";
-  const balancedViewer = target ?? matched;
-
-  const rawAmount = amount.trim();
-  const amountNumber = /^\d+$/.test(rawAmount) ? Number(rawAmount) : NaN;
-  const validAmount =
-    Number.isInteger(amountNumber) && amountNumber >= 1 && amountNumber <= POINTS_LIMITS.MAX_ADJUST;
-  const currentBalance = balancedViewer ? balancedViewer.points : null;
-  const preview = validAmount
-    ? mode === "add"
-      ? Math.min(POINTS_LIMITS.MAX_BALANCE, (currentBalance ?? 0) + amountNumber)
-      : Math.max(0, (currentBalance ?? 0) - amountNumber)
-    : null;
-
-  async function handleSubmit(event: FormEvent) {
-    event.preventDefault();
-    if (busy) return;
-    setError(null);
-    if (!resolvedName || !resolvedKey) {
-      setError("Enter the viewer’s display name.");
-      return;
-    }
-    if (!validAmount) {
-      setError("Enter a whole number of points between 1 and 1,000,000.");
-      return;
-    }
-    setBusy(true);
-    try {
-      await onApply({
-        viewerKey: resolvedKey,
-        displayName: resolvedName,
-        delta: mode === "add" ? amountNumber : -amountNumber,
-      });
-      onClose();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not adjust points. Try again.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <Modal
-      open={open}
-      onClose={onClose}
-      busy={busy}
-      title={target ? `${mode === "add" ? "Add points" : "Deduct points"} · ${target.display_name}` : "Adjust viewer points"}
-      description={
-        target
-          ? "Changes apply instantly and refresh the overlay leaderboard."
-          : "Grant or deduct points for any viewer. Type a name that already exists to update that viewer."
-      }
-      footer={
-        <>
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={busy}
-            className="inline-flex h-10 items-center justify-center rounded-xl border border-line-strong bg-raised px-4 text-sm font-semibold text-ink transition hover:border-muted/60 disabled:opacity-50"
-          >
-            Cancel
-          </button>
-          <button
-            type="submit"
-            form="points-adjust-form"
-            disabled={busy}
-            className="inline-flex h-10 min-w-[140px] items-center justify-center gap-2 rounded-xl bg-volt px-5 text-sm font-bold text-obsidian shadow-[0_10px_26px_-12px_rgba(255,176,0,0.8)] transition hover:bg-volt-soft disabled:opacity-60"
-          >
-            {busy ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : mode === "add" ? (
-              <Plus className="h-4 w-4" strokeWidth={2.6} />
-            ) : (
-              <Minus className="h-4 w-4" strokeWidth={2.6} />
-            )}
-            {busy ? "Saving…" : mode === "add" ? "Add points" : "Deduct points"}
-          </button>
-        </>
-      }
-    >
-      <form id="points-adjust-form" onSubmit={handleSubmit} className="space-y-4" noValidate>
-        {error && (
-          <div className="rounded-xl border border-crimson/40 bg-crimson/10 px-3.5 py-2.5 text-[13px] leading-relaxed text-crimson">
-            {error}
-          </div>
-        )}
-
-        {target ? (
-          <div className="flex items-center gap-3 rounded-xl border border-line bg-obsidian/60 p-3.5">
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-line-strong bg-raised text-[11px] font-bold text-volt">
-              {initialsOf(target.display_name)}
-            </span>
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-semibold text-ink">{target.display_name}</p>
-              <p className="mt-0.5 truncate font-mono text-[11px] text-muted">
-                balance {formatPoints(target.points)} pts · earned {formatPoints(target.total_earned)} · spent{" "}
-                {formatPoints(target.total_spent)}
-              </p>
-            </div>
-          </div>
-        ) : (
-          <div>
-            <label htmlFor="points-adjust-name" className="label-caps mb-1.5 block">
-              Viewer display name
-            </label>
-            <input
-              id="points-adjust-name"
-              value={nameInput}
-              onChange={(event) => {
-                setNameInput(event.target.value);
-                setError(null);
-              }}
-              placeholder="e.g. NightOwl"
-              maxLength={80}
-              autoComplete="off"
-              spellCheck={false}
-              className={INPUT_CLASS}
-            />
-            {typedName && matched && (
-              <p className="mt-1.5 text-[11px] leading-relaxed text-mint">
-                Matches existing viewer{" "}
-                <span className="font-semibold">{matched.display_name}</span> ({formatPoints(matched.points)}{" "}
-                pts).
-              </p>
-            )}
-            {typedName && !matched && (
-              <p className="mt-1.5 text-[11px] leading-relaxed text-muted">
-                New viewer row — starts at 0 pts. YouTube chatters are tracked by channel ID, so a name-based
-                row may stay separate from their chat balance.
-              </p>
-            )}
-          </div>
-        )}
-
-        <div className="grid gap-4 sm:grid-cols-2">
-          <div>
-            <span className="label-caps mb-1.5 block">Action</span>
-            <div
-              className="grid grid-cols-2 gap-1 rounded-xl border border-line bg-obsidian/70 p-1"
-              role="group"
-              aria-label="Adjustment direction"
-            >
-              <button
-                type="button"
-                onClick={() => {
-                  setMode("add");
-                  setError(null);
-                }}
-                aria-pressed={mode === "add"}
-                className={cn(
-                  "inline-flex h-9 items-center justify-center gap-1.5 rounded-lg text-xs font-semibold transition",
-                  mode === "add"
-                    ? "bg-mint/15 text-mint shadow-[0_1px_0_rgba(0,0,0,0.5)]"
-                    : "text-muted hover:text-ink",
-                )}
-              >
-                <Plus className="h-3.5 w-3.5" strokeWidth={2.6} />
-                Add
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMode("deduct");
-                  setError(null);
-                }}
-                aria-pressed={mode === "deduct"}
-                className={cn(
-                  "inline-flex h-9 items-center justify-center gap-1.5 rounded-lg text-xs font-semibold transition",
-                  mode === "deduct"
-                    ? "bg-crimson/15 text-crimson shadow-[0_1px_0_rgba(0,0,0,0.5)]"
-                    : "text-muted hover:text-ink",
-                )}
-              >
-                <Minus className="h-3.5 w-3.5" strokeWidth={2.6} />
-                Deduct
-              </button>
-            </div>
-          </div>
-
-          <div>
-            <label htmlFor="points-adjust-amount" className="label-caps mb-1.5 block">
-              Points
-            </label>
-            <div className="relative">
-              <input
-                id="points-adjust-amount"
-                type="number"
-                min={1}
-                max={POINTS_LIMITS.MAX_ADJUST}
-                step={1}
-                inputMode="numeric"
-                value={amount}
-                onChange={(event) => {
-                  setAmount(event.target.value);
-                  setError(null);
-                }}
-                className={cn(INPUT_CLASS, "pr-12 font-mono font-semibold")}
-              />
-              <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 font-mono text-[11px] text-muted">
-                pts
-              </span>
-            </div>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="mr-1 font-mono text-[10px] uppercase tracking-[0.14em] text-muted">
-            Quick amount
-          </span>
-          {[10, 25, 50, 100, 250].map((preset) => (
-            <button
-              key={preset}
-              type="button"
-              onClick={() => {
-                setAmount(String(preset));
-                setError(null);
-              }}
-              className={cn(
-                "rounded-md border px-2 py-1 font-mono text-[10px] font-semibold transition",
-                rawAmount === String(preset)
-                  ? "border-volt/60 bg-volt/15 text-volt"
-                  : "border-line bg-obsidian/60 text-muted hover:text-ink",
-              )}
-            >
-              {preset}
-            </button>
-          ))}
-        </div>
-
-        <div className="flex items-center justify-between gap-3 rounded-xl border border-line bg-obsidian/50 px-3.5 py-3">
-          <div className="min-w-0">
-            <p className="label-caps">Balance preview</p>
-            <p className="mt-1 text-[12px] leading-relaxed text-muted">
-              {balancedViewer
-                ? mode === "add"
-                  ? "Adds to their spendable balance and lifetime earned total."
-                  : "Deducts from their balance (never below 0) and adds to lifetime spent."
-                : "New viewers start at 0 pts; adding creates the row."}
-            </p>
-          </div>
-          <p className="shrink-0 text-right font-mono text-sm font-bold text-ink">
-            {preview !== null ? (
-              <>
-                <span className="text-muted">{formatPoints(currentBalance ?? 0)}</span>{" "}
-                <span className="text-muted">→</span>{" "}
-                <span className={mode === "add" ? "text-mint" : "text-crimson"}>{formatPoints(preview)}</span>{" "}
-                <span className="text-[10px] font-medium text-muted">pts</span>
-              </>
-            ) : (
-              <span className="text-muted">—</span>
-            )}
-          </p>
-        </div>
-      </form>
-    </Modal>
   );
 }

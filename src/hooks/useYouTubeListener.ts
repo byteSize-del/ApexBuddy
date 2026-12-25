@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   cancellableSleep,
   extractVideoId,
@@ -209,8 +209,12 @@ export function useYouTubeListener({
                 if (processedRef.current.has(msg.id)) continue;
                 processedRef.current.add(msg.id);
                 if (processedRef.current.size > 800) {
-                  const recent = Array.from(processedRef.current).slice(-400);
-                  processedRef.current = new Set(recent);
+                  let toDelete = processedRef.current.size - 400;
+                  for (const id of processedRef.current) {
+                    if (toDelete <= 0) break;
+                    processedRef.current.delete(id);
+                    toDelete -= 1;
+                  }
                 }
                 onChatMessageRef.current({
                   authorName: msg.authorName,
@@ -319,5 +323,8 @@ export function useYouTubeListener({
     setError(null);
   }, []);
 
-  return { running, status, mode, broadcast, error, startAuto, startManual, stop };
+  return useMemo(
+    () => ({ running, status, mode, broadcast, error, startAuto, startManual, stop }),
+    [running, status, mode, broadcast, error, startAuto, startManual, stop],
+  );
 }

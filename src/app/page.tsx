@@ -1,3 +1,4 @@
+import { cookies } from "next/headers";
 import Link from "next/link";
 import {
   ArrowRight,
@@ -19,6 +20,9 @@ import { ConsentNotice } from "@/components/legal/ConsentNotice";
 import { StorageNotice } from "@/components/legal/StorageNotice";
 import { DeckPreview } from "@/components/landing/DeckPreview";
 import { EXTERNAL_LINKS, LEGAL_CONTACT_EMAIL, LEGAL_DOCS } from "@/lib/legal";
+import { getSupabaseEnv } from "@/lib/supabase/env";
+
+const SUPABASE_SESSION_COOKIE_RE = /^sb-.+-auth-token(?:\.\d+)?$/;
 
 type LandingProps = {
   searchParams: Promise<{ auth?: string; error?: string; error_description?: string }>;
@@ -55,7 +59,11 @@ const TRIGGER_ROWS = [
 ] as const;
 
 export default async function LandingPage({ searchParams }: LandingProps) {
-  const params = await searchParams;
+  const [params, cookieStore] = await Promise.all([searchParams, cookies()]);
+  const supabaseConfigured = getSupabaseEnv() !== null;
+  const hasSessionCookie =
+    supabaseConfigured &&
+    cookieStore.getAll().some((cookie) => SUPABASE_SESSION_COOKIE_RE.test(cookie.name) && Boolean(cookie.value));
   const authNotice =
     params.auth === "required"
       ? { tone: "info" as const, text: "Sign in with Google to open your studio dashboard." }
@@ -89,7 +97,13 @@ export default async function LandingPage({ searchParams }: LandingProps) {
             Terms
           </Link>
         </nav>
-        <LoginButton variant="nav" label="Sign in with Google" authedLabel="Open Dashboard" />
+        <LoginButton
+          variant="nav"
+          label="Sign in with Google"
+          authedLabel="Open Dashboard"
+          configured={supabaseConfigured}
+          checkSession={hasSessionCookie}
+        />
       </header>
 
       {/* ── HERO ────────────────────────────────────────────────────────── */}
@@ -155,7 +169,11 @@ export default async function LandingPage({ searchParams }: LandingProps) {
           )}
 
           <div className="mt-8 flex flex-wrap items-center gap-4">
-            <LoginButton variant="hero" />
+            <LoginButton
+              variant="hero"
+              configured={supabaseConfigured}
+              checkSession={hasSessionCookie}
+            />
             <a
               href="#how-it-works"
               className="inline-flex h-12 items-center gap-2 rounded-xl border border-line-strong bg-surface px-5 text-sm font-semibold text-ink transition hover:border-muted/60 hover:bg-raised"
@@ -426,7 +444,13 @@ export default async function LandingPage({ searchParams }: LandingProps) {
               </p>
             </div>
             <div className="flex flex-col items-start gap-3">
-              <LoginButton variant="cta" label="Continue with Google" authedLabel="Open your dashboard" />
+              <LoginButton
+                variant="cta"
+                label="Continue with Google"
+                authedLabel="Open your dashboard"
+                configured={supabaseConfigured}
+                checkSession={hasSessionCookie}
+              />
               <ConsentNotice className="max-w-[280px]" />
               <p className="flex items-center gap-2 text-xs text-muted">
                 <ShieldCheck className="h-3.5 w-3.5 text-mint" />

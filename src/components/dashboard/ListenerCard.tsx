@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { memo, useEffect, useState, type FormEvent } from "react";
 import {
   Activity,
   AlertTriangle,
@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 import type { FeedItem, ListenerStatus, TriggerStatus } from "@/lib/types";
 import { cn, formatTimeAgo } from "@/lib/utils";
-import { useDashboard } from "./DashboardProvider";
+import { useDashboard, useDashboardFeed } from "./DashboardProvider";
 
 const STATUS_PILL: Record<ListenerStatus, string> = {
   idle: "border-line bg-raised text-muted",
@@ -35,19 +35,21 @@ export function ListenerCard() {
     tokenState,
     reconnectYouTube,
     linkError,
-    feed,
-    clearFeed,
     globalCooldownSec,
     viewerCooldownSec,
   } = useDashboard();
+  const { feed, clearFeed } = useDashboardFeed();
   const [manualInput, setManualInput] = useState("");
   const [manualBusy, setManualBusy] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const hasFeed = feed.length > 0;
 
   useEffect(() => {
+    if (!hasFeed) return;
+    setNowMs(Date.now());
     const id = window.setInterval(() => setNowMs(Date.now()), 10_000);
     return () => window.clearInterval(id);
-  }, []);
+  }, [hasFeed]);
 
   const { running, status, mode, broadcast, error } = listener;
   const tokenFresh = tokenState === "fresh";
@@ -264,7 +266,7 @@ export function ListenerCard() {
   );
 }
 
-function StatusBlock({
+const StatusBlock = memo(function StatusBlock({
   status,
   running,
   mode,
@@ -411,9 +413,9 @@ function StatusBlock({
       </div>
     </div>
   );
-}
+});
 
-function FeedPanel({
+const FeedPanel = memo(function FeedPanel({
   feed,
   nowMs,
   onClear,
@@ -512,7 +514,7 @@ function FeedPanel({
       </div>
     </div>
   );
-}
+});
 
 function feedVisual(status: TriggerStatus): {
   icon: typeof Check;

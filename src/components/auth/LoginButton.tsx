@@ -3,8 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { ArrowRight, Loader2 } from "lucide-react";
-import { signInWithGoogle } from "@/lib/auth";
-import { getSupabaseBrowserClient, isSupabaseConfigured } from "@/lib/supabase/client";
+import { getSupabaseEnv } from "@/lib/supabase/env";
 import { cn } from "@/lib/utils";
 import { GoogleIcon } from "./GoogleIcon";
 
@@ -16,43 +15,65 @@ const VARIANT_CLASSES: Record<Variant, string> = {
   cta: "h-12 rounded-xl px-6 text-[15px] shadow-[inset_0_1px_0_rgba(255,255,255,0.35),0_14px_34px_-12px_rgba(255,176,0,0.65)]",
 };
 
+// Dedupe sibling LoginButton session checks on the same page without caching stale auth state.
+let pendingSessionCheck: Promise<boolean> | null = null;
+
+function checkActiveSession(): Promise<boolean> {
+  if (!pendingSessionCheck) {
+    pendingSessionCheck = import("@/lib/supabase/client")
+      .then(({ getSupabaseBrowserClient }) => getSupabaseBrowserClient().auth.getSession())
+      .then(({ data }) => Boolean(data.session))
+      .catch(() => false)
+      .finally(() => {
+        pendingSessionCheck = null;
+      });
+  }
+  return pendingSessionCheck;
+}
+
+function prefetchAuthModule(): void {
+  void import("@/lib/auth").catch(() => {
+    /* ignore preload error; handleSignIn will surface it on click */
+  });
+}
+
 export function LoginButton({
   variant = "hero",
   label = "Continue with Google",
   authedLabel = "Open Dashboard",
   className,
+  configured: configuredProp,
+  checkSession = false,
 }: {
   variant?: Variant;
   label?: string;
   authedLabel?: string;
   className?: string;
+  configured?: boolean;
+  checkSession?: boolean;
 }) {
-  const [configured] = useState(() => isSupabaseConfigured());
+  const [configured] = useState(() => configuredProp ?? getSupabaseEnv() !== null);
   const [authed, setAuthed] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!configured) return;
+    if (!configured || !checkSession) return;
     let cancelled = false;
-    getSupabaseBrowserClient()
-      .auth.getSession()
-      .then(({ data }) => {
-        if (!cancelled) setAuthed(Boolean(data.session));
-      })
-      .catch(() => {
-        /* ignore */
-      });
+    void checkActiveSession().then((hasSession) => {
+      if (!cancelled) setAuthed(hasSession);
+    });
     return () => {
       cancelled = true;
     };
-  }, [configured]);
+  }, [configured, checkSession]);
 
   async function handleSignIn() {
     if (loading || !configured) return;
     setError(null);
     setLoading(true);
     try {
+      const { signInWithGoogle } = await import("@/lib/auth");
       await signInWithGoogle();
     } catch (err) {
       setLoading(false);
@@ -84,6 +105,8 @@ export function LoginButton({
       <button
         type="button"
         onClick={handleSignIn}
+        onPointerEnter={configured ? prefetchAuthModule : undefined}
+        onFocus={configured ? prefetchAuthModule : undefined}
         disabled={loading || !configured}
         title={!configured ? "Add your Supabase env vars to enable sign-in" : undefined}
         className={baseButton}

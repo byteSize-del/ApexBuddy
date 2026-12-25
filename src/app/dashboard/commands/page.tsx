@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import dynamic from "next/dynamic";
 import {
   AudioLines,
   Coins,
@@ -12,7 +13,6 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { CommandModal } from "@/components/dashboard/CommandModal";
 import { useDashboard } from "@/components/dashboard/DashboardProvider";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { Toggle } from "@/components/ui/Toggle";
@@ -20,6 +20,11 @@ import { categoryMeta } from "@/lib/constants";
 import { formatPoints } from "@/lib/points";
 import type { Command } from "@/lib/types";
 import { cn } from "@/lib/utils";
+
+const CommandModal = dynamic(
+  () => import("@/components/dashboard/CommandModal").then((mod) => mod.CommandModal),
+  { ssr: false },
+);
 
 function audioSourceLabel(url: string): string {
   if (url.includes("/storage/v1/object/public/sounds/")) return "Uploaded file";
@@ -42,6 +47,7 @@ export default function CommandsPage() {
   } = useDashboard();
 
   const [modalOpen, setModalOpen] = useState(false);
+  const [modalMounted, setModalMounted] = useState(false);
   const [editing, setEditing] = useState<Command | null>(null);
   const [deleting, setDeleting] = useState<Command | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
@@ -55,13 +61,16 @@ export default function CommandsPage() {
   const enabledCount = useMemo(() => commands.filter((c) => c.enabled).length, [commands]);
   const totalPlays = useMemo(() => commands.reduce((sum, c) => sum + c.play_count, 0), [commands]);
 
-  const categories = useMemo(() => {
-    const set = new Set<string>();
-    for (const cmd of commands) set.add(cmd.category);
-    return Array.from(set);
+  const categoryCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const cmd of commands) counts.set(cmd.category, (counts.get(cmd.category) ?? 0) + 1);
+    return Array.from(counts.entries());
   }, [commands]);
 
-  const activeCategory = categoryFilter === "All" || categories.includes(categoryFilter) ? categoryFilter : "All";
+  const activeCategory =
+    categoryFilter === "All" || categoryCounts.some(([name]) => name === categoryFilter)
+      ? categoryFilter
+      : "All";
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -83,11 +92,13 @@ export default function CommandsPage() {
 
   function openCreate() {
     setEditing(null);
+    setModalMounted(true);
     setModalOpen(true);
   }
 
   function openEdit(command: Command) {
     setEditing(command);
+    setModalMounted(true);
     setModalOpen(true);
   }
 
@@ -171,11 +182,11 @@ export default function CommandsPage() {
         <div className="flex flex-col gap-3 border-b border-line px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-5">
           <div className="no-scrollbar -mx-1 flex items-center gap-1.5 overflow-x-auto px-1">
             <FilterChip label="All" count={commands.length} active={activeCategory === "All"} onClick={() => setCategoryFilter("All")} />
-            {categories.map((name) => (
+            {categoryCounts.map(([name, count]) => (
               <FilterChip
                 key={name}
                 label={name}
-                count={commands.filter((c) => c.category === name).length}
+                count={count}
                 dotClass={categoryMeta(name).dot}
                 active={activeCategory === name}
                 onClick={() => setCategoryFilter(name)}
@@ -380,7 +391,7 @@ export default function CommandsPage() {
         </p>
       )}
 
-      {profile && (
+      {profile && modalMounted && (
         <CommandModal
           open={modalOpen}
           mode={editing ? "edit" : "create"}

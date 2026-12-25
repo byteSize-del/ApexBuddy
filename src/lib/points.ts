@@ -33,10 +33,12 @@ export function viewerKeyForName(displayName: string): string {
   return `name:${normalized}`;
 }
 
+const POINTS_FORMATTER = new Intl.NumberFormat("en-US");
+
 export function formatPoints(value: number | null | undefined): string {
   const n = Number(value);
   if (!Number.isFinite(n)) return "0";
-  return Math.round(n).toLocaleString("en-US");
+  return POINTS_FORMATTER.format(Math.round(n));
 }
 
 /** Error codes PostgREST / Postgres use when an RPC or table from a newer migration is missing. */

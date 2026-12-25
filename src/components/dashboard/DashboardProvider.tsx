@@ -86,14 +86,9 @@ export interface DashboardContextValue {
   triggerManual: (command: Command) => Promise<TriggerOutcome>;
   stopAll: () => void;
   testOverlay: () => Promise<void>;
-  now: number;
-  cooldownUntil: Record<string, number>;
-  globalCooldownUntil: number;
 
-  /* Chat listener + live feed */
+  /* Chat listener */
   listener: YouTubeListenerApi;
-  feed: FeedItem[];
-  clearFeed: () => void;
 
   /* Viewer loyalty points */
   pointsVersion: number;
@@ -105,12 +100,64 @@ export interface DashboardContextValue {
   signOut: () => Promise<void>;
 }
 
+export interface DashboardFeedContextValue {
+  feed: FeedItem[];
+  clearFeed: () => void;
+}
+
 const DashboardContext = createContext<DashboardContextValue | null>(null);
+const DashboardFeedContext = createContext<DashboardFeedContextValue | null>(null);
+const CooldownDeadlinesContext = createContext<Record<string, number>>({});
+const CooldownClockContext = createContext<number>(0);
 
 export function useDashboard(): DashboardContextValue {
   const ctx = useContext(DashboardContext);
   if (!ctx) throw new Error("useDashboard must be used inside <DashboardProvider>");
   return ctx;
+}
+
+export function useDashboardFeed(): DashboardFeedContextValue {
+  const ctx = useContext(DashboardFeedContext);
+  if (!ctx) throw new Error("useDashboardFeed must be used inside <DashboardProvider>");
+  return ctx;
+}
+
+/** Per-command cooldown deadlines (changes only when a cooldown is reserved or rolled back). */
+export function useCooldownDeadlines(): Record<string, number> {
+  return useContext(CooldownDeadlinesContext);
+}
+
+/** 10Hz clock that ticks only while a cooldown is active (consumed only by cooling pads). */
+export function useCooldownNow(): number {
+  return useContext(CooldownClockContext);
+}
+
+/** Isolated state holder so 100ms ticks never re-render the dashboard shell or unrelated pages. */
+function CooldownClockProvider({
+  ledger,
+  cooldownUntil,
+  globalCooldownUntil,
+  children,
+}: {
+  ledger: CooldownLedger;
+  cooldownUntil: Record<string, number>;
+  globalCooldownUntil: number;
+  children: ReactNode;
+}) {
+  const [now, setNow] = useState(0);
+
+  useEffect(() => {
+    const hasActive = () => ledger.hasActive(Date.now());
+    if (!hasActive()) return;
+    setNow(Date.now());
+    const interval = window.setInterval(() => {
+      setNow(Date.now());
+      if (!hasActive()) window.clearInterval(interval);
+    }, 100);
+    return () => window.clearInterval(interval);
+  }, [ledger, cooldownUntil, globalCooldownUntil]);
+
+  return <CooldownClockContext.Provider value={now}>{children}</CooldownClockContext.Provider>;
 }
 
 function describeDbError(error: { code?: string | null; message?: string | null } | null | undefined, fallback: string): string {
@@ -174,7 +221,6 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
   const [feed, setFeed] = useState<FeedItem[]>([]);
   const [cooldownUntil, setCooldownUntil] = useState<Record<string, number>>({});
   const [globalCooldownUntil, setGlobalCooldownUntil] = useState(0);
-  const [now, setNow] = useState(0);
   const [logsVersion, setLogsVersion] = useState(0);
   const [pointsVersion, setPointsVersion] = useState(0);
 
@@ -289,7 +335,6 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
 
         commandsRef.current = loadedCommands;
         setCommands(loadedCommands);
-        getPlayer().preload(loadedCommands.filter((c) => c.enabled));
         setReady(true);
       } catch (err) {
         if (cancelled) return;
@@ -380,13 +425,14 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
     [applyProfile, markTokenExpired],
   );
 
+  const hasProfile = profile !== null;
   useEffect(() => {
-    if (!profile || tokenState !== "fresh" || !ytSession) return;
+    if (!hasProfile || tokenState !== "fresh" || !ytSession) return;
     const stamp = String(ytSession.savedAt);
     if (linkedTokenRef.current === stamp) return;
     linkedTokenRef.current = stamp;
     void linkChannel();
-  }, [profile, tokenState, ytSession, linkChannel]);
+  }, [hasProfile, tokenState, ytSession, linkChannel]);
 
   const refreshChannel = useCallback(async () => {
     if (!ytSession || tokenState !== "fresh") {
@@ -437,18 +483,6 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
       playerRef.current?.dispose();
     };
   }, []);
-
-  /* ── Cooldown ticker: only ticks while a cooldown is live ──────────────── */
-  useEffect(() => {
-    const hasActive = () => cooldownLedger.hasActive(Date.now());
-    if (!hasActive()) return;
-    setNow(Date.now());
-    const interval = window.setInterval(() => {
-      setNow(Date.now());
-      if (!hasActive()) window.clearInterval(interval);
-    }, 100);
-    return () => window.clearInterval(interval);
-  }, [cooldownLedger, cooldownUntil, globalCooldownUntil]);
 
   /* ── Low-level helpers ─────────────────────────────────────────────────── */
   const sendBroadcast = useCallback(async (event: string, payload: unknown): Promise<boolean> => {
@@ -657,7 +691,6 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
         reservation = decision.reservation;
         if (reservation.reservedCommand) setCooldownUntil({ ...cooldownLedger.commandCooldowns });
         if (reservation.reservedGlobal) setGlobalCooldownUntil(reservation.globalUntil ?? 0);
-        if (reservation.reserved) setNow(timestamp);
       }
 
       const rollbackReservedCooldowns = () => {
@@ -1105,12 +1138,7 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
       triggerManual,
       stopAll,
       testOverlay,
-      now,
-      cooldownUntil,
-      globalCooldownUntil,
       listener,
-      feed,
-      clearFeed,
       pointsVersion,
       updatePointsSettings,
       adjustViewerPoints,
@@ -1147,12 +1175,7 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
       triggerManual,
       stopAll,
       testOverlay,
-      now,
-      cooldownUntil,
-      globalCooldownUntil,
       listener,
-      feed,
-      clearFeed,
       pointsVersion,
       updatePointsSettings,
       adjustViewerPoints,
@@ -1161,5 +1184,24 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
     ],
   );
 
-  return <DashboardContext.Provider value={value}>{children}</DashboardContext.Provider>;
+  const feedValue = useMemo<DashboardFeedContextValue>(
+    () => ({ feed, clearFeed }),
+    [feed, clearFeed],
+  );
+
+  return (
+    <DashboardContext.Provider value={value}>
+      <DashboardFeedContext.Provider value={feedValue}>
+        <CooldownDeadlinesContext.Provider value={cooldownUntil}>
+          <CooldownClockProvider
+            ledger={cooldownLedger}
+            cooldownUntil={cooldownUntil}
+            globalCooldownUntil={globalCooldownUntil}
+          >
+            {children}
+          </CooldownClockProvider>
+        </CooldownDeadlinesContext.Provider>
+      </DashboardFeedContext.Provider>
+    </DashboardContext.Provider>
+  );
 }

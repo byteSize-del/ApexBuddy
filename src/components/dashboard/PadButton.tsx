@@ -1,17 +1,19 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { Coins, Play, Volume2 } from "lucide-react";
 import { Fader } from "@/components/ui/Fader";
 import { categoryMeta } from "@/lib/constants";
 import { formatPoints } from "@/lib/points";
 import type { Command } from "@/lib/types";
 import { cn, formatCountdown } from "@/lib/utils";
-import { useDashboard } from "./DashboardProvider";
+import { useCooldownDeadlines, useCooldownNow, useDashboard } from "./DashboardProvider";
+
+const COOLDOWN_RING_LENGTH = 2 * Math.PI * 9;
 
 /** Tactile soundboard key: depresses on press, shows cooldown ring + quick volume fader. */
-export function PadButton({ command }: { command: Command }) {
-  const { triggerManual, updateCommand, now, cooldownUntil } = useDashboard();
+export const PadButton = memo(function PadButton({ command }: { command: Command }) {
+  const { triggerManual, updateCommand } = useDashboard();
 
   const [pressed, setPressed] = useState(false);
   const [volume, setVolume] = useState(command.volume);
@@ -33,12 +35,6 @@ export function PadButton({ command }: { command: Command }) {
   }, []);
 
   const meta = categoryMeta(command.category);
-  const until = cooldownUntil[command.id] ?? 0;
-  const remaining = until > now ? until - now : 0;
-  const cooling = remaining > 0;
-  const totalMs = Math.max(1, command.cooldown_sec * 1000);
-  const ratio = cooling ? Math.min(1, remaining / totalMs) : 0;
-  const ringLength = 2 * Math.PI * 9;
 
   function handlePlay() {
     setPressed(true);
@@ -110,31 +106,7 @@ export function PadButton({ command }: { command: Command }) {
             )}
           </span>
 
-          {cooling ? (
-            <span className="inline-flex items-center gap-1.5 text-crimson">
-              <svg viewBox="0 0 24 24" className="h-[18px] w-[18px] -rotate-90" aria-hidden="true">
-                <circle cx="12" cy="12" r="9" fill="none" stroke="var(--line-strong)" strokeWidth="3" />
-                <circle
-                  cx="12"
-                  cy="12"
-                  r="9"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="3"
-                  strokeLinecap="round"
-                  strokeDasharray={ringLength}
-                  strokeDashoffset={ringLength * (1 - ratio)}
-                  className="transition-[stroke-dashoffset] duration-100 ease-linear"
-                />
-              </svg>
-              <span className="font-mono text-[11px] font-bold tabular-nums">{formatCountdown(remaining)}</span>
-            </span>
-          ) : (
-            <span className="inline-flex items-center gap-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-mint">
-              <span className="h-1.5 w-1.5 rounded-full bg-mint shadow-[0_0_8px_rgba(0,229,160,0.8)]" />
-              Ready
-            </span>
-          )}
+          <PadCooldownBadge commandId={command.id} cooldownSec={command.cooldown_sec} />
         </div>
       </button>
 
@@ -152,5 +124,50 @@ export function PadButton({ command }: { command: Command }) {
         </span>
       </div>
     </div>
+  );
+});
+
+function ReadyBadge() {
+  return (
+    <span className="inline-flex items-center gap-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-mint">
+      <span className="h-1.5 w-1.5 rounded-full bg-mint shadow-[0_0_8px_rgba(0,229,160,0.8)]" />
+      Ready
+    </span>
+  );
+}
+
+/** Subscribes to deadlines only; mounts the 10Hz countdown consumer strictly while a deadline exists. */
+function PadCooldownBadge({ commandId, cooldownSec }: { commandId: string; cooldownSec: number }) {
+  const cooldownUntil = useCooldownDeadlines();
+  const until = cooldownUntil[commandId] ?? 0;
+  if (until <= 0) return <ReadyBadge />;
+  return <PadCooldownCountdown until={until} totalMs={Math.max(1, cooldownSec * 1000)} />;
+}
+
+function PadCooldownCountdown({ until, totalMs }: { until: number; totalMs: number }) {
+  const now = useCooldownNow();
+  // Clamp to totalMs so the first frame before the ticker fires never flashes an epoch offset.
+  const remaining = until > now ? Math.min(totalMs, until - now) : 0;
+  if (remaining <= 0) return <ReadyBadge />;
+  const ratio = Math.min(1, remaining / totalMs);
+  return (
+    <span className="inline-flex items-center gap-1.5 text-crimson">
+      <svg viewBox="0 0 24 24" className="h-[18px] w-[18px] -rotate-90" aria-hidden="true">
+        <circle cx="12" cy="12" r="9" fill="none" stroke="var(--line-strong)" strokeWidth="3" />
+        <circle
+          cx="12"
+          cy="12"
+          r="9"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="3"
+          strokeLinecap="round"
+          strokeDasharray={COOLDOWN_RING_LENGTH}
+          strokeDashoffset={COOLDOWN_RING_LENGTH * (1 - ratio)}
+          className="transition-[stroke-dashoffset] duration-100 ease-linear"
+        />
+      </svg>
+      <span className="font-mono text-[11px] font-bold tabular-nums">{formatCountdown(remaining)}</span>
+    </span>
   );
 }

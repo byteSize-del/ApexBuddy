@@ -62,10 +62,19 @@ export function isAudioLikeUrl(value: string): boolean {
   }
 }
 
+let compactNumberFormatter: Intl.NumberFormat | null = null;
+
+function getCompactNumberFormatter(): Intl.NumberFormat {
+  if (!compactNumberFormatter) {
+    compactNumberFormatter = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
+  }
+  return compactNumberFormatter;
+}
+
 export function formatCompactNumber(value: number | null | undefined): string {
   if (value === null || value === undefined || Number.isNaN(value)) return "—";
   try {
-    return new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(value);
+    return getCompactNumberFormatter().format(value);
   } catch {
     return String(value);
   }
@@ -84,16 +93,24 @@ export function formatTimeAgo(ts: number, now: number = Date.now()): string {
   return `${days}d ago`;
 }
 
+const CLOCK_FORMAT_OPTIONS: Intl.DateTimeFormatOptions = {
+  month: "short",
+  day: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+};
+let clockFormatter: Intl.DateTimeFormat | null = null;
+
 export function formatClock(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "—";
-  return d.toLocaleString(undefined, {
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  });
+  try {
+    if (!clockFormatter) clockFormatter = new Intl.DateTimeFormat(undefined, CLOCK_FORMAT_OPTIONS);
+    return clockFormatter.format(d);
+  } catch {
+    return d.toLocaleString(undefined, CLOCK_FORMAT_OPTIONS);
+  }
 }
 
 export function formatCountdown(ms: number): string {

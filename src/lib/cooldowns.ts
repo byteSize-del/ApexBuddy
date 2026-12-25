@@ -115,8 +115,11 @@ export class CooldownLedger {
     }
 
     if (blocks.length > 0) {
-      // Surface the longest active wait; ties keep the layer order above (stable sort).
-      const longest = [...blocks].sort((a, b) => b.ms - a.ms)[0];
+      // Surface the longest active wait; strict > keeps the layer order above on ties.
+      let longest = blocks[0];
+      for (let i = 1; i < blocks.length; i += 1) {
+        if (blocks[i].ms > longest.ms) longest = blocks[i];
+      }
       return { allowed: false, block: longest };
     }
 

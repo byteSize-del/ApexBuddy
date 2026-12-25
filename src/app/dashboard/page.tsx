@@ -1,5 +1,3 @@
-"use client";
-
 import { ListenerCard } from "@/components/dashboard/ListenerCard";
 import { SoundboardDeck } from "@/components/dashboard/SoundboardDeck";
 
