@@ -1,5 +1,12 @@
-import type { BrowserContext, Page } from "@playwright/test";
-import { MOCK_ACCESS_TOKEN, MOCK_REFRESH_TOKEN, MOCK_SUPABASE_URL, MOCK_USER } from "./mock-supabase";
+import type { APIRequestContext, BrowserContext, Page } from "@playwright/test";
+import {
+  MOCK_ACCESS_TOKEN,
+  MOCK_REFRESH_TOKEN,
+  MOCK_SUPABASE_ANON_KEY,
+  MOCK_SUPABASE_URL,
+  MOCK_USER,
+  MOCK_USER_ID,
+} from "./mock-supabase";
 
 /** @supabase/ssr storage key: sb-<first hostname label>-auth-token (matches the mock URL). */
 export const SESSION_COOKIE_NAME = `sb-${new URL(MOCK_SUPABASE_URL).hostname.split(".")[0]}-auth-token`;
@@ -29,6 +36,25 @@ export async function addMockSession(context: BrowserContext): Promise<void> {
       sameSite: "Lax",
     },
   ]);
+}
+
+/** Patches the mock profile row directly (for tests that need non-default profile data). */
+export async function patchMockProfile(
+  request: APIRequestContext,
+  patch: Record<string, unknown>,
+): Promise<void> {
+  const res = await request.patch(`${MOCK_SUPABASE_URL}/rest/v1/profiles?id=eq.${MOCK_USER_ID}`, {
+    headers: {
+      apikey: MOCK_SUPABASE_ANON_KEY,
+      Authorization: `Bearer ${MOCK_ACCESS_TOKEN}`,
+      "Content-Type": "application/json",
+      Prefer: "return=representation",
+    },
+    data: patch,
+  });
+  if (!res.ok()) {
+    throw new Error(`Mock profile patch failed (${res.status()}): ${await res.text()}`);
+  }
 }
 
 /** Injected before any page script: accumulates layout-shift entries (excluding recent input). */

@@ -1,3 +1,4 @@
+import { normalizeAvatarUrl } from "./avatar";
 import type { ActiveBroadcast, LinkedChannel, LiveChatPage, LiveChatMessage } from "./types";
 import { sleep } from "./utils";
 
@@ -174,7 +175,9 @@ export async function fetchMyChannel(): Promise<LinkedChannel | null> {
   return {
     id: channel.id,
     title: channel.snippet?.title?.trim() || "YouTube Channel",
-    avatar: thumbs?.medium?.url ?? thumbs?.high?.url ?? thumbs?.default?.url ?? "",
+    // Fall through empty strings, then normalize (protocol-relative / http → https).
+    avatar:
+      normalizeAvatarUrl(thumbs?.medium?.url || thumbs?.high?.url || thumbs?.default?.url) ?? "",
     subscriberCount: subs,
   };
 }

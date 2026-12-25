@@ -25,7 +25,8 @@ export function buildContentSecurityPolicy(options?: {
     "default-src 'self'",
     `script-src 'self' 'unsafe-inline'${devScript}`,
     "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data: blob: https://*.googleusercontent.com https://i.ytimg.com https://*.supabase.co",
+    // yt3.googleusercontent.com and yt3.ggpht.com are both used for channel avatars.
+    "img-src 'self' data: blob: https://*.googleusercontent.com https://*.ggpht.com https://i.ytimg.com https://*.supabase.co",
     "font-src 'self' data:",
     "media-src 'self' blob: data: https: http:",
     `connect-src 'self' ${supabase.https} ${supabase.wss} https://www.googleapis.com${devConnect}`,

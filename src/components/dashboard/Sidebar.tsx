@@ -13,8 +13,10 @@ import {
   Settings,
 } from "lucide-react";
 import { Logo } from "@/components/brand/Logo";
+import { ChannelAvatar } from "@/components/ui/ChannelAvatar";
 import { CopyButton } from "@/components/ui/CopyButton";
 import { useOverlayUrl } from "@/hooks/useOverlayUrl";
+import { resolveAvatarSrc } from "@/lib/avatar";
 import { LEGAL_DOCS } from "@/lib/legal";
 import { cn } from "@/lib/utils";
 import { useDashboard } from "./DashboardProvider";
@@ -51,13 +53,6 @@ export function Sidebar({ hidden = false }: { hidden?: boolean }) {
 
   const displayName = profile?.full_name || profile?.yt_channel_title || user?.email?.split("@")[0] || "Streamer";
   const email = profile?.email || user?.email || "";
-  const initials = displayName
-    .replace(/[^a-zA-Z0-9 ]/g, " ")
-    .trim()
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((word) => word[0]?.toUpperCase() ?? "")
-    .join("") || "AB";
 
   const relayLabel = broadcastStatus === "live" ? "Live" : broadcastStatus === "connecting" ? "Linking" : "Offline";
   const relayTone =
@@ -125,9 +120,11 @@ export function Sidebar({ hidden = false }: { hidden?: boolean }) {
 
         {/* Account row */}
         <div className="flex items-center gap-2.5">
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-line-strong bg-raised text-[11px] font-bold text-volt">
-            {initials}
-          </span>
+          <ChannelAvatar
+            src={resolveAvatarSrc(profile?.yt_channel_avatar, user?.user_metadata)}
+            name={displayName}
+            className="h-9 w-9 text-[11px]"
+          />
           <div className="min-w-0 flex-1">
             <p className="truncate text-[13px] font-semibold leading-tight text-ink">{displayName}</p>
             <p className="truncate text-[11px] leading-tight text-muted">{email}</p>

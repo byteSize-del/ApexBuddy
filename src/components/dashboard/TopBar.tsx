@@ -4,20 +4,11 @@ import { useRef, useState } from "react";
 import Link from "next/link";
 import { PanelLeftClose, PanelLeftOpen, RotateCw, Square, Volume2, VolumeX } from "lucide-react";
 import { LogoMark } from "@/components/brand/Logo";
+import { ChannelAvatar } from "@/components/ui/ChannelAvatar";
 import { Fader } from "@/components/ui/Fader";
+import { resolveAvatarSrc } from "@/lib/avatar";
 import { cn, formatCompactNumber } from "@/lib/utils";
 import { useDashboard } from "./DashboardProvider";
-
-function initialsOf(value: string): string {
-  const words = value
-    .replace(/[^a-zA-Z0-9 ]/g, " ")
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean);
-  if (words.length === 0) return "AB";
-  if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
-  return `${words[0][0]}${words[1][0]}`.toUpperCase();
-}
 
 export function TopBar({
   sidebarHidden,
@@ -46,8 +37,6 @@ export function TopBar({
   const isLive = listener.status === "live";
   const channelTitle = profile?.yt_channel_title ?? null;
   const displayName = channelTitle || profile?.full_name || user?.email?.split("@")[0] || "Your channel";
-  const avatar = profile?.yt_channel_avatar;
-  const initials = initialsOf(displayName);
   const reconnectLabel = tokenState === "expired" ? "Reconnect YouTube" : "Connect YouTube";
 
   function handleStopAll() {
@@ -87,23 +76,11 @@ export function TopBar({
             <LogoMark size={32} />
           </Link>
 
-          {avatar ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={avatar}
-              alt=""
-              width={40}
-              height={40}
-              loading="lazy"
-              decoding="async"
-              referrerPolicy="no-referrer"
-              className="hidden h-10 w-10 shrink-0 rounded-full border border-line-strong bg-raised object-cover sm:block"
-            />
-          ) : (
-            <span className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-full border border-line-strong bg-raised text-xs font-bold text-volt sm:flex">
-              {initials}
-            </span>
-          )}
+          <ChannelAvatar
+            src={resolveAvatarSrc(profile?.yt_channel_avatar, user?.user_metadata)}
+            name={displayName}
+            className="h-8 w-8 text-[10px] sm:h-10 sm:w-10 sm:text-xs"
+          />
 
           <div className="min-w-0">
             <div className="flex items-center gap-2">

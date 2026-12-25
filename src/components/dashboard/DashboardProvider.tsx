@@ -345,10 +345,13 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
           setLinkError("No YouTube channel found on this Google account. You can still use the deck manually.");
           return;
         }
+        // Keep an existing avatar if this API response omitted thumbnails; only
+        // overwrite it with a real URL so a transient empty value can't wipe it.
+        const nextAvatar = channel.avatar || current.yt_channel_avatar || "";
         const needsUpdate =
           current.yt_channel_id !== channel.id ||
           current.yt_channel_title !== channel.title ||
-          current.yt_channel_avatar !== channel.avatar ||
+          (current.yt_channel_avatar ?? "") !== nextAvatar ||
           current.yt_subscriber_count !== channel.subscriberCount;
         if (!needsUpdate) return;
 
@@ -356,7 +359,7 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
         const patch = {
           yt_channel_id: channel.id,
           yt_channel_title: channel.title,
-          yt_channel_avatar: channel.avatar,
+          yt_channel_avatar: nextAvatar || null,
           yt_subscriber_count: channel.subscriberCount,
         };
         const { error } = await supabase.from("profiles").update(patch).eq("id", current.id);

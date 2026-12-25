@@ -28,7 +28,9 @@ describe("security headers", () => {
     const csp = buildContentSecurityPolicy({ dev: false, supabaseUrl: "https://demo.supabase.co" });
     expect(csp).toContain("default-src 'self'");
     expect(csp).toContain("connect-src 'self' https://demo.supabase.co wss://demo.supabase.co https://www.googleapis.com");
-    expect(csp).toContain("img-src 'self' data: blob: https://*.googleusercontent.com");
+    expect(csp).toContain(
+      "img-src 'self' data: blob: https://*.googleusercontent.com https://*.ggpht.com https://i.ytimg.com https://*.supabase.co",
+    );
     expect(csp).toContain("object-src 'none'");
     expect(csp).toContain("base-uri 'self'");
     expect(csp).not.toContain("'unsafe-eval'");

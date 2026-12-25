@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { addMockSession } from "./helpers";
+import { addMockSession, hasNoHorizontalOverflow, patchMockProfile } from "./helpers";
 import { MOCK_SUPABASE_URL, mockViewerTotals } from "./mock-supabase";
 
 const REST_PREFIX = `${MOCK_SUPABASE_URL}/rest/v1/`;
@@ -196,6 +196,60 @@ test.describe("Dashboard flows (mocked Supabase)", () => {
     await expect(searchInput).toHaveValue("");
     await expect(tableRows.first().locator("td").first()).toHaveText("1");
     await expect(tableRows.first()).toContainText("Night Owl");
+  });
+
+  test("channel avatar loads in top bar and sidebar from CSP-allowed ggpht, on mobile too, with initials fallback", async ({
+    page,
+    request,
+  }) => {
+    const avatarUrl = "https://yt3.ggpht.com/e2e-test/channel-avatar.svg";
+    const brokenUrl = "https://yt3.ggpht.com/e2e-test/missing-avatar.svg";
+    await patchMockProfile(request, { yt_channel_avatar: avatarUrl });
+    try {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.route("https://yt3.ggpht.com/**", async (route) => {
+        if (route.request().url() === avatarUrl) {
+          await route.fulfill({
+            status: 200,
+            contentType: "image/svg+xml",
+            body: '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="#00e5a0"/></svg>',
+          });
+        } else {
+          await route.fulfill({ status: 404, contentType: "text/plain", body: "not found" });
+        }
+      });
+
+      await page.goto("/dashboard");
+      await expect(page.getByRole("heading", { name: "Live Deck" })).toBeVisible();
+
+      const headerAvatar = page.locator('header img[data-channel-avatar="image"]');
+      const sidebarAvatar = page.locator('#dashboard-sidebar img[data-channel-avatar="image"]');
+      await expect(headerAvatar).toHaveAttribute("src", avatarUrl);
+      await expect(sidebarAvatar).toHaveAttribute("src", avatarUrl);
+      await expect
+        .poll(() => headerAvatar.evaluate((img) => (img as HTMLImageElement).naturalWidth))
+        .toBeGreaterThan(0);
+      await expect
+        .poll(() => sidebarAvatar.evaluate((img) => (img as HTMLImageElement).naturalWidth))
+        .toBeGreaterThan(0);
+
+      // Phones still show the channel avatar in the top bar (32px box), with no overflow.
+      await page.setViewportSize({ width: 390, height: 844 });
+      await expect(headerAvatar).toBeVisible();
+      await expect(headerAvatar.locator("xpath=..")).toHaveCSS("width", "32px");
+      await expect(page.locator("#dashboard-sidebar")).toBeHidden();
+      expect(await hasNoHorizontalOverflow(page), "dashboard overflow with mobile avatar").toBe(true);
+
+      // Broken CDN URL → same-size initials fallback (no empty/broken circle).
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await patchMockProfile(request, { yt_channel_avatar: brokenUrl });
+      await page.reload();
+      await expect(page.getByRole("heading", { name: "Live Deck" })).toBeVisible();
+      await expect(page.locator('header [data-channel-avatar="initials"]')).toHaveText("AT");
+      await expect(page.locator("header img")).toHaveCount(0);
+    } finally {
+      await patchMockProfile(request, { yt_channel_avatar: null });
+    }
   });
 
   test("adjust modal matches viewers from the leaderboard and refreshes stats + rows", async ({ page }) => {

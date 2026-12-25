@@ -24,6 +24,7 @@ import {
   VolumeX,
 } from "lucide-react";
 import { useDashboard } from "@/components/dashboard/DashboardProvider";
+import { ChannelAvatar } from "@/components/ui/ChannelAvatar";
 import { CopyButton } from "@/components/ui/CopyButton";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { Fader } from "@/components/ui/Fader";
@@ -31,21 +32,11 @@ import { Toggle } from "@/components/ui/Toggle";
 import { useOverlayUrl } from "@/hooks/useOverlayUrl";
 import { LEGAL_CONTACT_EMAIL, LEGAL_DOCS } from "@/lib/legal";
 import { POINTS_DEFAULTS, POINTS_LIMITS } from "@/lib/points";
+import { resolveAvatarSrc } from "@/lib/avatar";
 import { cn, formatCompactNumber } from "@/lib/utils";
 
 const COOLDOWN_PRESETS = [0, 2, 5, 10, 30] as const;
 const VIEWER_COOLDOWN_PRESETS = [0, 5, 15, 30, 60] as const;
-
-function initialsOf(value: string): string {
-  const words = value
-    .replace(/[^a-zA-Z0-9 ]/g, " ")
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean);
-  if (words.length === 0) return "AB";
-  if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
-  return `${words[0][0]}${words[1][0]}`.toUpperCase();
-}
 
 export default function SettingsPage() {
   const {
@@ -126,7 +117,6 @@ export default function SettingsPage() {
   const fullName = profile?.full_name || user?.user_metadata?.full_name || user?.user_metadata?.name || "";
   const displayName = fullName || profile?.yt_channel_title || email.split("@")[0] || "Streamer";
   const channelTitle = profile?.yt_channel_title ?? null;
-  const channelAvatar = profile?.yt_channel_avatar ?? null;
   const tokenFresh = tokenState === "fresh";
   const tokenLabel = tokenFresh
     ? "YouTube access active"
@@ -163,23 +153,11 @@ export default function SettingsPage() {
           description="Used only to sign you in and prove you own your data."
         >
           <div className="flex items-center gap-3.5">
-            <span className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-full border border-line-strong bg-raised text-sm font-bold text-volt">
-              {channelAvatar ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={channelAvatar}
-                  alt=""
-                  width={48}
-                  height={48}
-                  loading="lazy"
-                  decoding="async"
-                  referrerPolicy="no-referrer"
-                  className="h-full w-full object-cover"
-                />
-              ) : (
-                initialsOf(displayName)
-              )}
-            </span>
+            <ChannelAvatar
+              src={resolveAvatarSrc(profile?.yt_channel_avatar, user?.user_metadata)}
+              name={displayName}
+              className="h-12 w-12 text-sm"
+            />
             <div className="min-w-0">
               <p className="truncate text-[15px] font-semibold text-ink">{displayName}</p>
               <p className="truncate font-mono text-[11px] text-muted">{email || "No email on file"}</p>
@@ -252,23 +230,11 @@ export default function SettingsPage() {
           {channelTitle ? (
             <>
               <div className="flex items-center gap-3.5 rounded-xl border border-line bg-obsidian/50 p-3.5">
-                <span className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-full border border-line-strong bg-raised text-sm font-bold text-volt">
-                  {channelAvatar ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={channelAvatar}
-                      alt=""
-                      width={48}
-                      height={48}
-                      loading="lazy"
-                      decoding="async"
-                      referrerPolicy="no-referrer"
-                      className="h-full w-full object-cover"
-                    />
-                  ) : (
-                    initialsOf(channelTitle)
-                  )}
-                </span>
+                <ChannelAvatar
+                  src={resolveAvatarSrc(profile?.yt_channel_avatar, user?.user_metadata)}
+                  name={channelTitle}
+                  className="h-12 w-12 text-sm"
+                />
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-[15px] font-semibold text-ink">{channelTitle}</p>
                   <p className="mt-0.5 truncate font-mono text-[10px] text-muted">
