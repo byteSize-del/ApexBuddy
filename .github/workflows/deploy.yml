@@ -1,0 +1,75 @@
+name: Deploy to Vercel (auto-rollback)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Build, deploy, verify and roll back on failure
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Vercel CLI
+        run: npm install --global vercel@latest
+
+      - name: Pull Vercel production environment
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: vercel pull --yes --environment=production --no-color
+
+      - name: Build Vercel artifacts
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: vercel build --prod --no-color
+
+      - name: Deploy, verify health, roll back on failure
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: |
+          set -euo pipefail
+          DEPLOY_OUTPUT="$(vercel deploy --prebuilt --prod --no-color)"
+          printf '%s\n' "$DEPLOY_OUTPUT"
+          # Take the last non-vercel.com URL (normally the Production/Aliased line, never the Inspect link).
+          DEPLOY_URL="$(printf '%s\n' "$DEPLOY_OUTPUT" | grep -Eo 'https://[^[:space:]]+' | grep -v '^https://vercel\.com/' | tail -n 1 || true)"
+          if [[ -z "$DEPLOY_URL" ]]; then
+            echo "::error::Could not determine the deployment URL from Vercel output"
+            exit 1
+          fi
+          echo "Deployment URL: $DEPLOY_URL"
+
+          # /api/health must return 200 {"status":"ok"} and /api/ready must return
+          # 200 {"status":"ready"} (env + Supabase reachability). Polls for up to 180s.
+          if ! node scripts/wait-for-health.mjs --base-url "$DEPLOY_URL" --timeout-sec 180 --interval-sec 5; then
+            echo "::error::Health/readiness checks failed for $DEPLOY_URL — rolling back production"
+            if vercel rollback --yes --no-color; then
+              echo "::warning::Rolled back production to the previous healthy deployment"
+            else
+              echo "::error::Automatic rollback failed — roll back manually in Vercel Dashboard → Deployments"
+            fi
+            exit 1
+          fi
+          echo "Deployment healthy: health and readiness passed"

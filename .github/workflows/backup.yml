@@ -1,0 +1,100 @@
+name: Database backup
+
+on:
+  schedule:
+    # Daily at 03:17 UTC. GitHub may delay scheduled runs during high load.
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+    inputs:
+      restore_test:
+        description: "Restore the fresh backup into a throwaway Postgres container"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: database-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    name: Encrypted pg_dump backup
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js (parses the connection URI)
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Create encrypted backup
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
+        run: bash scripts/backup-db.sh
+
+      - name: Upload encrypted backup artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: apexbuddy-db-backup
+          path: backups/*.sql.enc
+          retention-days: 30
+          if-no-files-found: error
+
+  restore-test:
+    name: Restore test (throwaway Postgres)
+    needs: backup
+    if: github.event_name == 'workflow_dispatch' && inputs.restore_test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: restore_test_only
+          POSTGRES_DB: restore_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d restore_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Download encrypted backup artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: apexbuddy-db-backup
+          path: restored-backup
+
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends postgresql-client
+
+      - name: Decrypt, restore and verify into throwaway database
+        env:
+          BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
+        run: |
+          set -euo pipefail
+          BACKUP_FILE="$(find restored-backup -type f -name '*.sql.enc' -print -quit)"
+          if [[ -z "$BACKUP_FILE" ]]; then
+            echo "No encrypted backup artifact found" >&2
+            exit 1
+          fi
+          export BACKUP_FILE
+          export RESTORE_TEST_DB_URL="postgresql://postgres:restore_test_only@127.0.0.1:5432/restore_test"
+          bash scripts/test-backup-restore.sh

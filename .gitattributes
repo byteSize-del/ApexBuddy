@@ -1,0 +1,8 @@
+# Normalize text files to LF in the repository; shell scripts and SQL must stay
+# LF even when checked out on Windows (Git Bash / psql / GitHub Actions).
+* text=auto
+*.sh text eol=lf
+*.sql text eol=lf
+*.mjs text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf

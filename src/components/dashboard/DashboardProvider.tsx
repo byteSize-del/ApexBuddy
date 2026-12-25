@@ -1,0 +1,1182 @@
+"use client";
+
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import type { RealtimeChannel, User } from "@supabase/supabase-js";
+import { useYouTubeListener, type ChatMessageEvent, type YouTubeListenerApi } from "@/hooks/useYouTubeListener";
+import { effectiveVolume, playChime, SoundBoardPlayer } from "@/lib/audio";
+import { signInWithGoogle, signOut as authSignOut } from "@/lib/auth";
+import { MUTE_STORAGE_KEY, SOUNDS_BUCKET } from "@/lib/constants";
+import { CooldownLedger, type CooldownReservation } from "@/lib/cooldowns";
+import { POINTS_LIMITS, viewerKeyFor } from "@/lib/points";
+import { OVERLAY_EVENTS, overlayChannelName } from "@/lib/realtime";
+import { getSupabaseBrowserClient } from "@/lib/supabase/client";
+import type {
+  AdjustPointsInput,
+  AdjustPointsResult,
+  BroadcastStatus,
+  ChatAwardResult,
+  Command,
+  CommandDraft,
+  FeedItem,
+  PlaySoundPayload,
+  PointsDeniedPayload,
+  PointsSettingsPatch,
+  Profile,
+  SpendPointsResult,
+  TestSoundPayload,
+  TriggerOutcome,
+  TriggerSource,
+  TriggerStatus,
+  YouTubeSession,
+} from "@/lib/types";
+import { clamp, normalizeCategory, normalizeTrigger, parseChatTrigger, uid } from "@/lib/utils";
+import { fetchMyChannel, YouTubeAuthError } from "@/lib/youtube";
+import { fetchYouTubeSession, isYouTubeSessionFresh } from "@/lib/youtube-session";
+
+const FEED_LIMIT = 40;
+
+type TokenState = "missing" | "fresh" | "expired";
+
+export interface DashboardContextValue {
+  ready: boolean;
+  fatalError: string | null;
+  user: User | null;
+  profile: Profile | null;
+
+  /* YouTube token */
+  ytSession: YouTubeSession | null;
+  tokenState: TokenState;
+  linking: boolean;
+  linkError: string | null;
+  reconnectYouTube: () => void;
+  refreshChannel: () => Promise<void>;
+
+  /* Commands CRUD */
+  commands: Command[];
+  createCommand: (draft: CommandDraft) => Promise<Command>;
+  updateCommand: (id: string, patch: Partial<CommandDraft>) => Promise<Command>;
+  deleteCommand: (id: string) => Promise<void>;
+  toggleCommand: (id: string, enabled: boolean) => Promise<void>;
+
+  /* Mixer & profile */
+  muted: boolean;
+  setMuted: (value: boolean) => void;
+  toggleMute: () => void;
+  masterVolume: number;
+  setMasterVolume: (value: number) => void;
+  globalCooldownSec: number;
+  setGlobalCooldownSec: (value: number) => Promise<void>;
+  viewerCooldownSec: number;
+  setViewerCooldownSec: (value: number) => Promise<void>;
+  overlayKey: string | null;
+  regenerateOverlayKey: () => Promise<string | null>;
+
+  /* Playback + Realtime */
+  broadcastStatus: BroadcastStatus;
+  triggerManual: (command: Command) => Promise<TriggerOutcome>;
+  stopAll: () => void;
+  testOverlay: () => Promise<void>;
+  now: number;
+  cooldownUntil: Record<string, number>;
+  globalCooldownUntil: number;
+
+  /* Chat listener + live feed */
+  listener: YouTubeListenerApi;
+  feed: FeedItem[];
+  clearFeed: () => void;
+
+  /* Viewer loyalty points */
+  pointsVersion: number;
+  updatePointsSettings: (patch: PointsSettingsPatch) => Promise<Profile>;
+  adjustViewerPoints: (input: AdjustPointsInput) => Promise<AdjustPointsResult>;
+
+  /* Logs */
+  logsVersion: number;
+  signOut: () => Promise<void>;
+}
+
+const DashboardContext = createContext<DashboardContextValue | null>(null);
+
+export function useDashboard(): DashboardContextValue {
+  const ctx = useContext(DashboardContext);
+  if (!ctx) throw new Error("useDashboard must be used inside <DashboardProvider>");
+  return ctx;
+}
+
+function describeDbError(error: { code?: string | null; message?: string | null } | null | undefined, fallback: string): string {
+  if (!error) return fallback;
+  const message = error.message ?? "";
+  if (error.code === "23505") return "A command with that trigger already exists on your deck. Pick a different !trigger.";
+  if (error.code === "23514") return "Those values aren’t allowed. Check the trigger, volume, cooldowns and point cost.";
+  if (/user_cooldown_sec|viewer_cooldown_sec/i.test(message)) {
+    return "Supabase is missing the viewer cooldown update. Run supabase/migrations/0003_cooldowns.sql in the SQL Editor, then try again.";
+  }
+  if (
+    error.code === "PGRST202" ||
+    error.code === "PGRST204" ||
+    error.code === "42703" ||
+    (/viewer_points|point_cost|overlay_leaderboard|points_per_message|points_chat|points_starting/i.test(message) &&
+      (error.code === "42P01" || error.code === "PGRST205"))
+  ) {
+    return "Supabase is missing the viewer points update. Run supabase/migrations/0002_points.sql in the SQL Editor, then try again.";
+  }
+  if (error.code === "42501" || error.code === "42P01" || error.code === "PGRST205") {
+    return "Supabase couldn’t find that table or blocked the request. Run supabase/migrations/0001_init.sql first.";
+  }
+  return message ? `${fallback} (${message})` : fallback;
+}
+
+function cleanDraftPatch(patch: Partial<CommandDraft>): Partial<CommandDraft> {
+  const clean: Partial<CommandDraft> = {};
+  if (patch.trigger !== undefined) clean.trigger = normalizeTrigger(patch.trigger);
+  if (patch.label !== undefined) clean.label = patch.label.trim().slice(0, 60);
+  if (patch.audio_url !== undefined) clean.audio_url = patch.audio_url.trim();
+  if (patch.volume !== undefined) clean.volume = Math.round(clamp(Number(patch.volume), 0, 100));
+  if (patch.cooldown_sec !== undefined) clean.cooldown_sec = Math.round(clamp(Number(patch.cooldown_sec), 0, 3600));
+  if (patch.user_cooldown_sec !== undefined) {
+    clean.user_cooldown_sec = Math.round(clamp(Number(patch.user_cooldown_sec), 0, 3600));
+  }
+  if (patch.point_cost !== undefined) clean.point_cost = Math.round(clamp(Number(patch.point_cost), 0, POINTS_LIMITS.MAX_COST));
+  if (patch.enabled !== undefined) clean.enabled = Boolean(patch.enabled);
+  if (patch.category !== undefined) clean.category = normalizeCategory(patch.category);
+  return clean;
+}
+
+export function DashboardProvider({ children }: { children: ReactNode }) {
+  const [ready, setReady] = useState(false);
+  const [fatalError, setFatalError] = useState<string | null>(null);
+  const [user, setUser] = useState<User | null>(null);
+  const [profile, setProfile] = useState<Profile | null>(null);
+  const [commands, setCommands] = useState<Command[]>([]);
+
+  const [ytSession, setYtSession] = useState<YouTubeSession | null>(null);
+  const [tokenRevoked, setTokenRevoked] = useState(false);
+  const [, setTokenTick] = useState(0);
+  const [linking, setLinking] = useState(false);
+  const [linkError, setLinkError] = useState<string | null>(null);
+
+  const [masterVolume, setMasterVolumeState] = useState(80);
+  const [globalCooldownSec, setGlobalCooldownSecState] = useState(2);
+  const [viewerCooldownSec, setViewerCooldownSecState] = useState(0);
+  const [muted, setMutedState] = useState(false);
+
+  const [broadcastStatus, setBroadcastStatus] = useState<BroadcastStatus>("offline");
+  const [feed, setFeed] = useState<FeedItem[]>([]);
+  const [cooldownUntil, setCooldownUntil] = useState<Record<string, number>>({});
+  const [globalCooldownUntil, setGlobalCooldownUntil] = useState(0);
+  const [now, setNow] = useState(0);
+  const [logsVersion, setLogsVersion] = useState(0);
+  const [pointsVersion, setPointsVersion] = useState(0);
+
+  /* ── Refs mirroring state for the async engine ─────────────────────────── */
+  const profileRef = useRef<Profile | null>(null);
+  const commandsRef = useRef<Command[]>([]);
+  const masterVolumeRef = useRef(80);
+  const mutedRef = useRef(false);
+  const playerRef = useRef<SoundBoardPlayer | null>(null);
+  const channelRef = useRef<RealtimeChannel | null>(null);
+  /* Cooldown ledger: four-layer reservations with rollback for failed point charges. */
+  const [cooldownLedger] = useState(() => new CooldownLedger());
+  const persistVolumeTimer = useRef<number | null>(null);
+  const pointsBroadcastTimer = useRef<number | null>(null);
+  const linkedTokenRef = useRef<string | null>(null);
+
+  const getPlayer = useCallback((): SoundBoardPlayer => {
+    if (!playerRef.current) playerRef.current = new SoundBoardPlayer();
+    return playerRef.current;
+  }, []);
+
+  const applyProfile = useCallback((next: Profile | null) => {
+    profileRef.current = next;
+    setProfile(next);
+  }, []);
+
+  const applyCommands = useCallback((updater: (prev: Command[]) => Command[]) => {
+    const next = updater(commandsRef.current);
+    commandsRef.current = next;
+    setCommands(next);
+  }, []);
+
+  /* ── YouTube session status (token itself is in an HttpOnly cookie) ────── */
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetchYouTubeSession(controller.signal).then((session) => {
+      if (!controller.signal.aborted) setYtSession(session);
+    });
+    return () => controller.abort();
+  }, []);
+
+  /* ── Initial load: auth → [profile ∥ commands] ─────────────────────────── */
+  useEffect(() => {
+    try {
+      const storedMute = window.localStorage.getItem(MUTE_STORAGE_KEY) === "1";
+      mutedRef.current = storedMute;
+      setMutedState(storedMute);
+    } catch {
+      /* storage blocked */
+    }
+
+    let cancelled = false;
+    const supabase = getSupabaseBrowserClient();
+
+    async function load() {
+      try {
+        const {
+          data: { user: authUser },
+          error: authError,
+        } = await supabase.auth.getUser();
+        if (cancelled) return;
+        if (authError || !authUser) {
+          setFatalError("Your session has expired. Sign in again to open your studio.");
+          setReady(true);
+          return;
+        }
+        setUser(authUser);
+
+        // Profile + commands are independent: load them in parallel (boot is
+        // getUser → [profile, commands] instead of three sequential round trips).
+        const userId = authUser.id;
+        const [loadedProfile, loadedCommands] = await Promise.all([
+          (async (): Promise<Profile> => {
+            const { data: profileRow, error: profileError } = await supabase
+              .from("profiles")
+              .select("*")
+              .eq("id", userId)
+              .maybeSingle();
+            if (profileError) throw profileError;
+            if (profileRow) return profileRow as Profile;
+            // The on_auth_user_created trigger normally provisions this row; fall back just in case.
+            const meta = (authUser.user_metadata ?? {}) as { full_name?: string; name?: string };
+            const { data: created, error: createError } = await supabase
+              .from("profiles")
+              .insert({
+                id: userId,
+                email: authUser.email ?? null,
+                full_name: meta.full_name ?? meta.name ?? null,
+              })
+              .select("*")
+              .single();
+            if (createError) throw createError;
+            return created as Profile;
+          })(),
+          (async (): Promise<Command[]> => {
+            const { data: cmdRows, error: cmdError } = await supabase
+              .from("commands")
+              .select("*")
+              .eq("user_id", userId)
+              .order("created_at", { ascending: true });
+            if (cmdError) throw cmdError;
+            return (cmdRows ?? []) as Command[];
+          })(),
+        ]);
+        if (cancelled) return;
+
+        applyProfile(loadedProfile);
+        masterVolumeRef.current = loadedProfile.global_volume;
+        setMasterVolumeState(loadedProfile.global_volume);
+        setGlobalCooldownSecState(loadedProfile.global_cooldown_sec);
+        setViewerCooldownSecState(loadedProfile.viewer_cooldown_sec ?? 0);
+
+        commandsRef.current = loadedCommands;
+        setCommands(loadedCommands);
+        getPlayer().preload(loadedCommands.filter((c) => c.enabled));
+        setReady(true);
+      } catch (err) {
+        if (cancelled) return;
+        console.error("[ApexBuddy] dashboard load failed:", err);
+        setFatalError(
+          err instanceof Error
+            ? describeDbError({ message: err.message }, "Could not load your studio.")
+            : "Could not load your studio.",
+        );
+        setReady(true);
+      }
+    }
+
+    void load();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [applyCommands, applyProfile, getPlayer]);
+
+  /* ── Token freshness (re-evaluated every 30s + on API 401) ─────────────── */
+  useEffect(() => {
+    const id = window.setInterval(() => setTokenTick((tick) => tick + 1), 30_000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const tokenState: TokenState = !ytSession
+    ? "missing"
+    : tokenRevoked || !isYouTubeSessionFresh(ytSession)
+      ? "expired"
+      : "fresh";
+
+  const markTokenExpired = useCallback(() => {
+    setTokenRevoked(true);
+  }, []);
+
+  const reconnectYouTube = useCallback(() => {
+    setLinkError(null);
+    void signInWithGoogle().catch((err: unknown) => {
+      setLinkError(err instanceof Error ? err.message : "Could not open Google sign-in. Try again.");
+    });
+  }, []);
+
+  /* ── Auto-link the YouTube channel once per fresh token ────────────────── */
+  const linkChannel = useCallback(
+    async () => {
+      setLinking(true);
+      setLinkError(null);
+      try {
+        const channel = await fetchMyChannel();
+        const current = profileRef.current;
+        if (!current) return;
+        if (!channel) {
+          setLinkError("No YouTube channel found on this Google account. You can still use the deck manually.");
+          return;
+        }
+        const needsUpdate =
+          current.yt_channel_id !== channel.id ||
+          current.yt_channel_title !== channel.title ||
+          current.yt_channel_avatar !== channel.avatar ||
+          current.yt_subscriber_count !== channel.subscriberCount;
+        if (!needsUpdate) return;
+
+        const supabase = getSupabaseBrowserClient();
+        const patch = {
+          yt_channel_id: channel.id,
+          yt_channel_title: channel.title,
+          yt_channel_avatar: channel.avatar,
+          yt_subscriber_count: channel.subscriberCount,
+        };
+        const { error } = await supabase.from("profiles").update(patch).eq("id", current.id);
+        if (error) throw error;
+        applyProfile({ ...current, ...patch });
+      } catch (err) {
+        if (err instanceof YouTubeAuthError) {
+          markTokenExpired();
+          setLinkError("YouTube access expired while linking your channel. Reconnect YouTube.");
+        } else {
+          setLinkError(err instanceof Error ? err.message : "Could not link your YouTube channel.");
+        }
+      } finally {
+        setLinking(false);
+      }
+    },
+    [applyProfile, markTokenExpired],
+  );
+
+  useEffect(() => {
+    if (!profile || tokenState !== "fresh" || !ytSession) return;
+    const stamp = String(ytSession.savedAt);
+    if (linkedTokenRef.current === stamp) return;
+    linkedTokenRef.current = stamp;
+    void linkChannel();
+  }, [profile, tokenState, ytSession, linkChannel]);
+
+  const refreshChannel = useCallback(async () => {
+    if (!ytSession || tokenState !== "fresh") {
+      setLinkError("Reconnect YouTube to refresh channel details.");
+      return;
+    }
+    await linkChannel();
+  }, [linkChannel, tokenState, ytSession]);
+
+  /* ── Realtime Broadcast channel: apexbuddy:<overlay_key> ───────────────── */
+  useEffect(() => {
+    const key = profile?.overlay_key;
+    if (!key) return;
+
+    const supabase = getSupabaseBrowserClient();
+    let disposed = false;
+    let channel: RealtimeChannel | null = null;
+    let retryTimer: number | null = null;
+    let failures = 0;
+
+    const connect = () => {
+      if (disposed) return;
+      if (channel) {
+        void supabase.removeChannel(channel);
+        channel = null;
+      }
+      setBroadcastStatus("connecting");
+      const next = supabase.channel(overlayChannelName(key), {
+        // Private channel: Realtime Authorization RLS policies (0004) decide who may
+        // publish (the signed-in owner) and who may subscribe (the OBS overlay key).
+        config: { private: true, broadcast: { self: false, ack: false } },
+      });
+      channel = next;
+      channelRef.current = next;
+
+      next.subscribe((status) => {
+        if (disposed || channelRef.current !== next) return;
+        if (status === "SUBSCRIBED") {
+          failures = 0;
+          setBroadcastStatus("live");
+        } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
+          setBroadcastStatus("offline");
+          failures += 1;
+          if (retryTimer) window.clearTimeout(retryTimer);
+          retryTimer = window.setTimeout(() => connect(), Math.min(1500 * failures + 500, 8000));
+        }
+      });
+    };
+
+    connect();
+
+    return () => {
+      disposed = true;
+      if (retryTimer) window.clearTimeout(retryTimer);
+      if (channel) void supabase.removeChannel(channel);
+      channelRef.current = null;
+    };
+  }, [profile?.overlay_key]);
+
+  /* ── Preload local audio whenever the deck changes ─────────────────────── */
+  useEffect(() => {
+    getPlayer().preload(commands.filter((c) => c.enabled).map((c) => ({ id: c.id, audio_url: c.audio_url })));
+  }, [commands, getPlayer]);
+
+  useEffect(() => {
+    return () => {
+      if (persistVolumeTimer.current) window.clearTimeout(persistVolumeTimer.current);
+      if (pointsBroadcastTimer.current) window.clearTimeout(pointsBroadcastTimer.current);
+      playerRef.current?.dispose();
+    };
+  }, []);
+
+  /* ── Cooldown ticker: only ticks while a cooldown is live ──────────────── */
+  useEffect(() => {
+    const hasActive = () => cooldownLedger.hasActive(Date.now());
+    if (!hasActive()) return;
+    setNow(Date.now());
+    const interval = window.setInterval(() => {
+      setNow(Date.now());
+      if (!hasActive()) window.clearInterval(interval);
+    }, 100);
+    return () => window.clearInterval(interval);
+  }, [cooldownLedger, cooldownUntil, globalCooldownUntil]);
+
+  /* ── Low-level helpers ─────────────────────────────────────────────────── */
+  const sendBroadcast = useCallback(async (event: string, payload: unknown): Promise<boolean> => {
+    const channel = channelRef.current;
+    if (!channel) return false;
+    try {
+      const result = await channel.send({ type: "broadcast", event, payload });
+      if (result !== "ok") console.warn(`[ApexBuddy] Realtime broadcast "${event}" → ${result}`);
+      return result === "ok";
+    } catch (err) {
+      console.warn(`[ApexBuddy] Realtime broadcast "${event}" failed:`, err);
+      return false;
+    }
+  }, []);
+
+  const pushFeed = useCallback((item: Omit<FeedItem, "id" | "createdAt">) => {
+    setFeed((prev) => [{ ...item, id: uid("feed"), createdAt: Date.now() }, ...prev].slice(0, FEED_LIMIT));
+  }, []);
+
+  const writeLog = useCallback(
+    async (trigger: string, triggeredBy: string, source: TriggerSource, status: TriggerStatus) => {
+      const current = profileRef.current;
+      if (!current) return;
+      try {
+        const supabase = getSupabaseBrowserClient();
+        const { error } = await supabase.from("trigger_logs").insert({
+          user_id: current.id,
+          command_trigger: trigger,
+          triggered_by: triggeredBy.slice(0, 120),
+          source,
+          status,
+        });
+        if (error) {
+          console.warn("[ApexBuddy] Could not write trigger log:", error.message);
+        } else {
+          setLogsVersion((v) => v + 1);
+        }
+      } catch (err) {
+        console.warn("[ApexBuddy] Could not write trigger log:", err);
+      }
+    },
+    [],
+  );
+
+  const bumpPlayCount = useCallback((commandId: string) => {
+    applyCommands((prev) => prev.map((c) => (c.id === commandId ? { ...c, play_count: c.play_count + 1 } : c)));
+    void (async () => {
+      try {
+        const supabase = getSupabaseBrowserClient();
+        const { data, error } = await supabase.rpc("increment_command_play", { p_command_id: commandId });
+        if (error) throw error;
+        if (typeof data === "number") {
+          applyCommands((prev) => prev.map((c) => (c.id === commandId ? { ...c, play_count: data } : c)));
+        }
+      } catch (err) {
+        // Local optimistic count stays; the DB value is re-synced on next load.
+        console.warn("[ApexBuddy] Could not sync play count:", err);
+      }
+    })();
+  }, [applyCommands]);
+
+  /* ── Viewer points ─────────────────────────────────────────────────────── */
+  /** Bumps the points page / refreshes data and nudges the overlay leaderboard (debounced). */
+  const notifyPointsChanged = useCallback(() => {
+    setPointsVersion((v) => v + 1);
+    if (pointsBroadcastTimer.current) window.clearTimeout(pointsBroadcastTimer.current);
+    pointsBroadcastTimer.current = window.setTimeout(() => {
+      pointsBroadcastTimer.current = null;
+      void sendBroadcast(OVERLAY_EVENTS.POINTS_UPDATED, { ts: Date.now() });
+    }, 600);
+  }, [sendBroadcast]);
+
+  const updatePointsSettings = useCallback(
+    async (patch: PointsSettingsPatch): Promise<Profile> => {
+      const current = profileRef.current;
+      if (!current) throw new Error("You are not signed in.");
+
+      const clean: PointsSettingsPatch = {};
+      if (patch.points_per_message !== undefined) {
+        clean.points_per_message = Math.round(clamp(Number(patch.points_per_message), 0, POINTS_LIMITS.MAX_PER_MESSAGE));
+      }
+      if (patch.points_chat_cooldown_sec !== undefined) {
+        clean.points_chat_cooldown_sec = Math.round(clamp(Number(patch.points_chat_cooldown_sec), 0, POINTS_LIMITS.MAX_COOLDOWN_SEC));
+      }
+      if (patch.points_starting_balance !== undefined) {
+        clean.points_starting_balance = Math.round(clamp(Number(patch.points_starting_balance), 0, POINTS_LIMITS.MAX_STARTING_BALANCE));
+      }
+      if (patch.overlay_leaderboard_enabled !== undefined) {
+        clean.overlay_leaderboard_enabled = Boolean(patch.overlay_leaderboard_enabled);
+      }
+      if (patch.overlay_leaderboard_size !== undefined) {
+        clean.overlay_leaderboard_size = Math.round(clamp(Number(patch.overlay_leaderboard_size), 1, POINTS_LIMITS.MAX_LEADERBOARD_SIZE));
+      }
+      if (Object.keys(clean).length === 0) return current;
+
+      let data: unknown;
+      let error: { code?: string | null; message?: string | null } | null = null;
+      try {
+        const supabase = getSupabaseBrowserClient();
+        const result = await supabase
+          .from("profiles")
+          .update(clean)
+          .eq("id", current.id)
+          .select("*")
+          .single();
+        data = result.data;
+        error = result.error;
+      } catch (err) {
+        throw new Error(err instanceof Error ? err.message : "Could not save point settings.");
+      }
+      if (error) throw new Error(describeDbError(error, "Could not save point settings."));
+      if (!data) throw new Error("Could not save point settings.");
+
+      const updated = data as Profile;
+      applyProfile(updated);
+      // Settings affect the overlay leaderboard (and config), so nudge it to refresh.
+      void sendBroadcast(OVERLAY_EVENTS.CONFIG_CHANGED, { ts: Date.now() });
+      return updated;
+    },
+    [applyProfile, sendBroadcast],
+  );
+
+  const adjustViewerPoints = useCallback(
+    async ({ viewerKey, displayName, delta }: AdjustPointsInput): Promise<AdjustPointsResult> => {
+      const current = profileRef.current;
+      if (!current) throw new Error("You are not signed in.");
+      const key = viewerKey.trim().slice(0, 160);
+      if (!key) throw new Error("Choose a viewer first.");
+      const amount = Math.round(Number(delta));
+      if (!Number.isFinite(amount) || amount === 0 || Math.abs(amount) > POINTS_LIMITS.MAX_ADJUST) {
+        throw new Error("Enter a whole number of points between 1 and 1,000,000.");
+      }
+      const name = displayName.trim().slice(0, 80) || "Viewer";
+
+      let data: unknown;
+      let error: { code?: string | null; message?: string | null } | null = null;
+      try {
+        const supabase = getSupabaseBrowserClient();
+        const result = await supabase.rpc("adjust_viewer_points", {
+          p_viewer_key: key,
+          p_display_name: name,
+          p_delta: amount,
+        });
+        data = result.data;
+        error = result.error;
+      } catch (err) {
+        throw new Error(err instanceof Error ? err.message : "Could not adjust points.");
+      }
+      if (error) throw new Error(describeDbError(error, "Could not adjust points."));
+
+      const result = data as AdjustPointsResult | null;
+      if (!result || typeof result.points !== "number") {
+        throw new Error("Points adjustment returned an unexpected response.");
+      }
+      notifyPointsChanged();
+      return result;
+    },
+    [notifyPointsChanged],
+  );
+
+  /* ── Core trigger engine ───────────────────────────────────────────────── */
+  const executeTrigger = useCallback(
+    async (
+      commandId: string,
+      opts: { viewer: string; viewerKey?: string | null; source: TriggerSource; enforceCooldown: boolean },
+    ): Promise<TriggerOutcome> => {
+      const cmd = commandsRef.current.find((c) => c.id === commandId);
+      const currentProfile = profileRef.current;
+      if (!cmd || !currentProfile) return "not_found";
+      if (!cmd.enabled) return "disabled";
+
+      const timestamp = Date.now();
+      const label = cmd.label || cmd.trigger;
+      const viewerKey = opts.source === "youtube_chat" ? (opts.viewerKey ?? null) : null;
+
+      /* 4-layer cooldowns are checked + reserved atomically (synchronously) before any
+         await, so racing chat messages can't both slip through while points are being
+         charged. Failed charges roll every reservation back; blocked triggers never
+         consume cooldowns. Manual pad clicks skip all of this. */
+      let reservation: CooldownReservation | null = null;
+      if (opts.enforceCooldown) {
+        const decision = cooldownLedger.reserve({
+          commandId: cmd.id,
+          viewerKey,
+          now: timestamp,
+          rules: {
+            commandMs: Math.max(0, cmd.cooldown_sec) * 1000,
+            viewerCommandMs: Math.max(0, cmd.user_cooldown_sec ?? 0) * 1000,
+            viewerBoardMs: Math.max(0, currentProfile.viewer_cooldown_sec ?? 0) * 1000,
+            globalMs: Math.max(0, currentProfile.global_cooldown_sec) * 1000,
+          },
+        });
+        if (!decision.allowed) {
+          // Surface the longest active wait in the feed; logs keep the generic "cooldown" status.
+          pushFeed({
+            trigger: cmd.trigger,
+            label,
+            viewer: opts.viewer,
+            source: opts.source,
+            status: "cooldown",
+            detail: decision.block.detail,
+          });
+          void writeLog(cmd.trigger, opts.viewer, opts.source, "cooldown");
+          return "cooldown";
+        }
+        reservation = decision.reservation;
+        if (reservation.reservedCommand) setCooldownUntil({ ...cooldownLedger.commandCooldowns });
+        if (reservation.reservedGlobal) setGlobalCooldownUntil(reservation.globalUntil ?? 0);
+        if (reservation.reserved) setNow(timestamp);
+      }
+
+      const rollbackReservedCooldowns = () => {
+        reservation?.rollback();
+        if (reservation?.reservedCommand) setCooldownUntil({ ...cooldownLedger.commandCooldowns });
+        if (reservation?.reservedGlobal) setGlobalCooldownUntil(cooldownLedger.globalDeadline);
+      };
+
+      /* Loyalty points: only chat triggers with a point cost are charged, and only
+         once every cooldown check passed (i.e. when the sound will actually play).
+         Manual pad clicks and free commands never touch a viewer's balance. */
+      const cost = viewerKey ? Math.max(0, Math.round(Number(cmd.point_cost) || 0)) : 0;
+
+      if (viewerKey && cost > 0) {
+        let spend: SpendPointsResult | null = null;
+        try {
+          const supabase = getSupabaseBrowserClient();
+          const { data, error } = await supabase.rpc("spend_viewer_points", {
+            p_viewer_key: viewerKey,
+            p_cost: cost,
+          });
+          if (error) throw error;
+          spend = (data ?? null) as SpendPointsResult | null;
+        } catch (err) {
+          rollbackReservedCooldowns();
+          console.warn("[ApexBuddy] Could not charge points for", cmd.trigger, err);
+          return "points_error";
+        }
+
+        if (!spend || spend.ok !== true) {
+          rollbackReservedCooldowns();
+          if (spend?.reason === "insufficient") {
+            const balance = Math.max(0, Math.round(Number(spend.points) || 0));
+            pushFeed({
+              trigger: cmd.trigger,
+              label,
+              viewer: opts.viewer,
+              source: opts.source,
+              status: "insufficient_points",
+            });
+            void writeLog(cmd.trigger, opts.viewer, opts.source, "insufficient_points");
+            const denied: PointsDeniedPayload = {
+              eventId: uid("evt"),
+              trigger: cmd.trigger,
+              label,
+              viewer: opts.viewer.slice(0, 80),
+              cost,
+              balance,
+              ts: Date.now(),
+            };
+            void sendBroadcast(OVERLAY_EVENTS.POINTS_DENIED, denied);
+            notifyPointsChanged();
+            return "insufficient_points";
+          }
+          // "not_found": the viewer's balance row never registered (e.g. the award RPC
+          // failed). Treat it as a transient points error instead of playing for free.
+          console.warn("[ApexBuddy] Point spend rejected:", spend);
+          return "points_error";
+        }
+        notifyPointsChanged();
+      }
+
+      const effectiveGlobal = mutedRef.current ? 0 : masterVolumeRef.current;
+      const payload: PlaySoundPayload = {
+        eventId: uid("evt"),
+        commandId: cmd.id,
+        trigger: cmd.trigger,
+        label,
+        audioUrl: cmd.audio_url,
+        volume: cmd.volume,
+        globalVolume: effectiveGlobal,
+        viewer: opts.viewer.slice(0, 80),
+        source: opts.source,
+        ts: timestamp,
+      };
+
+      // Fan out to OBS first (fire-and-forget), then play the local monitor copy.
+      void sendBroadcast(OVERLAY_EVENTS.PLAY_SOUND, payload);
+      if (effectiveGlobal > 0) {
+        getPlayer().play(cmd.id, cmd.audio_url, effectiveVolume(cmd.volume, effectiveGlobal));
+      }
+
+      pushFeed({ trigger: cmd.trigger, label, viewer: opts.viewer, source: opts.source, status: "played" });
+      void writeLog(cmd.trigger, opts.viewer, opts.source, "played");
+      bumpPlayCount(cmd.id);
+      return "played";
+    },
+    [bumpPlayCount, cooldownLedger, getPlayer, notifyPointsChanged, pushFeed, sendBroadcast, writeLog],
+  );
+
+  const triggerManual = useCallback(
+    async (command: Command): Promise<TriggerOutcome> => {
+      // Streamer clicks always fire (so pads can layer) and are always free; cooldowns guard against chat spam.
+      return executeTrigger(command.id, { viewer: "Manual", source: "dashboard", enforceCooldown: false });
+    },
+    [executeTrigger],
+  );
+
+  const handleChatMessage = useCallback(
+    (event: ChatMessageEvent) => {
+      const viewer = event.authorName.trim().slice(0, 80) || "Viewer";
+      const viewerKey = viewerKeyFor(event.authorChannelId, viewer);
+
+      void (async () => {
+        /* 1. Loyalty points: every chat message can earn (server-side rate limited).
+              Await it first so a brand-new viewer's starting balance exists before a
+              paid command tries to spend from it. */
+        try {
+          const supabase = getSupabaseBrowserClient();
+          const { data, error } = await supabase.rpc("award_chat_points", {
+            p_viewer_key: viewerKey,
+            p_display_name: viewer,
+          });
+          if (error) throw error;
+          const award = (data ?? null) as ChatAwardResult | null;
+          if (award && ((Number(award.awarded) || 0) > 0 || award.created)) notifyPointsChanged();
+        } catch (err) {
+          console.warn("[ApexBuddy] Could not award chat points:", err);
+        }
+
+        /* 2. Command handling: first token must match an enabled pad. */
+        const trigger = parseChatTrigger(event.message);
+        if (!trigger) return;
+        const cmd = commandsRef.current.find((c) => c.trigger === trigger);
+        if (!cmd || !cmd.enabled) return;
+        void executeTrigger(cmd.id, { viewer, viewerKey, source: "youtube_chat", enforceCooldown: true });
+      })();
+    },
+    [executeTrigger, notifyPointsChanged],
+  );
+
+  const listener = useYouTubeListener({
+    session: ytSession,
+    fresh: tokenState === "fresh",
+    onTokenExpired: markTokenExpired,
+    onChatMessage: handleChatMessage,
+  });
+
+  const stopAll = useCallback(() => {
+    getPlayer().stopAll();
+    void sendBroadcast(OVERLAY_EVENTS.STOP_ALL, { ts: Date.now() });
+  }, [getPlayer, sendBroadcast]);
+
+  const testOverlay = useCallback(async () => {
+    const level = mutedRef.current ? 0 : Math.max(35, masterVolumeRef.current);
+    playChime((level / 100) * 0.7);
+    const payload: TestSoundPayload = { ts: Date.now(), volume: level };
+    await sendBroadcast(OVERLAY_EVENTS.TEST_SOUND, payload);
+  }, [sendBroadcast]);
+
+  const clearFeed = useCallback(() => setFeed([]), []);
+
+  /* ── Mixer handlers ────────────────────────────────────────────────────── */
+  const setMuted = useCallback((value: boolean) => {
+    mutedRef.current = value;
+    setMutedState(value);
+    try {
+      window.localStorage.setItem(MUTE_STORAGE_KEY, value ? "1" : "0");
+    } catch {
+      /* storage blocked */
+    }
+  }, []);
+
+  const toggleMute = useCallback(() => setMuted(!mutedRef.current), [setMuted]);
+
+  const setMasterVolume = useCallback(
+    (value: number) => {
+      const next = Math.round(clamp(Number(value), 0, 100));
+      masterVolumeRef.current = next;
+      setMasterVolumeState(next);
+      const current = profileRef.current;
+      if (current) applyProfile({ ...current, global_volume: next });
+
+      if (persistVolumeTimer.current) window.clearTimeout(persistVolumeTimer.current);
+      persistVolumeTimer.current = window.setTimeout(() => {
+        const latest = profileRef.current;
+        if (!latest) return;
+        void (async () => {
+          try {
+            const supabase = getSupabaseBrowserClient();
+            const { error } = await supabase
+              .from("profiles")
+              .update({ global_volume: masterVolumeRef.current })
+              .eq("id", latest.id);
+            if (error) console.warn("[ApexBuddy] Could not save master volume:", error.message);
+          } catch (err) {
+            console.warn("[ApexBuddy] Could not save master volume:", err);
+          }
+        })();
+      }, 500);
+    },
+    [applyProfile],
+  );
+
+  const setGlobalCooldownSec = useCallback(
+    async (value: number) => {
+      const current = profileRef.current;
+      if (!current) return;
+      const next = Math.round(clamp(Number(value), 0, 300));
+      const previous = current.global_cooldown_sec;
+      applyProfile({ ...current, global_cooldown_sec: next });
+      setGlobalCooldownSecState(next);
+      try {
+        const supabase = getSupabaseBrowserClient();
+        const { error } = await supabase
+          .from("profiles")
+          .update({ global_cooldown_sec: next })
+          .eq("id", current.id);
+        if (error) throw error;
+      } catch (err) {
+        applyProfile({ ...current, global_cooldown_sec: previous });
+        setGlobalCooldownSecState(previous);
+        throw new Error(describeDbError({ message: err instanceof Error ? err.message : undefined }, "Could not save cooldown."));
+      }
+    },
+    [applyProfile],
+  );
+
+  const setViewerCooldownSec = useCallback(
+    async (value: number) => {
+      const current = profileRef.current;
+      if (!current) return;
+      const next = Math.round(clamp(Number(value), 0, 300));
+      const previous = current.viewer_cooldown_sec ?? 0;
+      // Pre-0003 schema: saving 0 changes nothing, so don't fail on the missing column.
+      if (next === 0 && previous === 0 && current.viewer_cooldown_sec === undefined) {
+        setViewerCooldownSecState(0);
+        return;
+      }
+      applyProfile({ ...current, viewer_cooldown_sec: next });
+      setViewerCooldownSecState(next);
+      try {
+        const supabase = getSupabaseBrowserClient();
+        const { error } = await supabase
+          .from("profiles")
+          .update({ viewer_cooldown_sec: next })
+          .eq("id", current.id);
+        if (error) throw error;
+      } catch (err) {
+        applyProfile({ ...current, viewer_cooldown_sec: previous });
+        setViewerCooldownSecState(previous);
+        throw new Error(
+          describeDbError(
+            { message: err instanceof Error ? err.message : undefined },
+            "Could not save the viewer cooldown.",
+          ),
+        );
+      }
+    },
+    [applyProfile],
+  );
+
+  const regenerateOverlayKey = useCallback(async (): Promise<string | null> => {
+    const current = profileRef.current;
+    if (!current) return null;
+    try {
+      const newKey = crypto.randomUUID();
+      const supabase = getSupabaseBrowserClient();
+      const { data, error } = await supabase
+        .from("profiles")
+        .update({ overlay_key: newKey })
+        .eq("id", current.id)
+        .select("overlay_key")
+        .single();
+      if (error) throw error;
+      const updatedKey = (data as { overlay_key: string }).overlay_key;
+      applyProfile({ ...current, overlay_key: updatedKey });
+      return updatedKey;
+    } catch (err) {
+      console.error("[ApexBuddy] Could not regenerate overlay key:", err);
+      throw new Error(describeDbError({ message: err instanceof Error ? err.message : undefined }, "Could not regenerate overlay key."));
+    }
+  }, [applyProfile]);
+
+  /* ── Command CRUD ──────────────────────────────────────────────────────── */
+  const notifyConfigChanged = useCallback(() => {
+    void sendBroadcast(OVERLAY_EVENTS.CONFIG_CHANGED, { ts: Date.now() });
+  }, [sendBroadcast]);
+
+  const maybeRemoveStoredAudio = useCallback((ownerId: string, url: string | null | undefined) => {
+    if (!url) return;
+    const marker = `/storage/v1/object/public/${SOUNDS_BUCKET}/`;
+    const index = url.indexOf(marker);
+    if (index === -1) return;
+    let path = url.slice(index + marker.length).split("?")[0];
+    try {
+      path = decodeURIComponent(path);
+    } catch {
+      /* keep raw */
+    }
+    if (!path.startsWith(`${ownerId}/`)) return;
+    void (async () => {
+      try {
+        const supabase = getSupabaseBrowserClient();
+        await supabase.storage.from(SOUNDS_BUCKET).remove([path]);
+      } catch {
+        /* best-effort cleanup */
+      }
+    })();
+  }, []);
+
+  const createCommand = useCallback(
+    async (draft: CommandDraft): Promise<Command> => {
+      const current = profileRef.current;
+      if (!current) throw new Error("You are not signed in.");
+      const clean = cleanDraftPatch(draft) as CommandDraft;
+      if (!clean.trigger || !/^![a-z0-9_]{1,23}$/.test(clean.trigger)) {
+        throw new Error("Trigger must look like !scream (letters, numbers, underscores; max 24 chars).");
+      }
+      if (!clean.audio_url) throw new Error("Add an audio file or a direct audio URL.");
+
+      const supabase = getSupabaseBrowserClient();
+      const { data, error } = await supabase
+        .from("commands")
+        .insert({
+          user_id: current.id,
+          trigger: clean.trigger,
+          label: clean.label || clean.trigger,
+          audio_url: clean.audio_url,
+          volume: clean.volume,
+          cooldown_sec: clean.cooldown_sec,
+          ...(clean.user_cooldown_sec && clean.user_cooldown_sec > 0
+            ? { user_cooldown_sec: clean.user_cooldown_sec }
+            : {}),
+          point_cost: clean.point_cost ?? 0,
+          enabled: clean.enabled,
+          category: clean.category || "Custom",
+        })
+        .select("*")
+        .single();
+      if (error) throw new Error(describeDbError(error, "Could not create the command."));
+
+      const created = data as Command;
+      applyCommands((prev) => [...prev, created]);
+      notifyConfigChanged();
+      return created;
+    },
+    [applyCommands, notifyConfigChanged],
+  );
+
+  const updateCommand = useCallback(
+    async (id: string, patch: Partial<CommandDraft>): Promise<Command> => {
+      const current = profileRef.current;
+      if (!current) throw new Error("You are not signed in.");
+      const existing = commandsRef.current.find((c) => c.id === id);
+      if (!existing) throw new Error("That command no longer exists.");
+
+      const clean = cleanDraftPatch(patch);
+      if (clean.trigger !== undefined && !/^![a-z0-9_]{1,23}$/.test(clean.trigger)) {
+        throw new Error("Trigger must look like !scream (letters, numbers, underscores; max 24 chars).");
+      }
+      if (clean.audio_url !== undefined && !clean.audio_url) {
+        throw new Error("Add an audio file or a direct audio URL.");
+      }
+      if (clean.label !== undefined && !clean.label) clean.label = clean.trigger ?? existing.trigger;
+      // Pre-0003 schema: don't send the new column when it's 0 and the row never had it.
+      if (clean.user_cooldown_sec === 0 && existing.user_cooldown_sec === undefined) {
+        delete clean.user_cooldown_sec;
+      }
+      if (Object.keys(clean).length === 0) return existing;
+
+      const supabase = getSupabaseBrowserClient();
+      const { data, error } = await supabase
+        .from("commands")
+        .update(clean)
+        .eq("id", id)
+        .eq("user_id", current.id)
+        .select("*")
+        .single();
+      if (error) throw new Error(describeDbError(error, "Could not save the command."));
+
+      const updated = data as Command;
+      applyCommands((prev) => prev.map((c) => (c.id === id ? updated : c)));
+      if (clean.audio_url !== undefined && clean.audio_url !== existing.audio_url) {
+        maybeRemoveStoredAudio(current.id, existing.audio_url);
+      }
+      notifyConfigChanged();
+      return updated;
+    },
+    [applyCommands, maybeRemoveStoredAudio, notifyConfigChanged],
+  );
+
+  const deleteCommand = useCallback(
+    async (id: string): Promise<void> => {
+      const current = profileRef.current;
+      if (!current) throw new Error("You are not signed in.");
+      const existing = commandsRef.current.find((c) => c.id === id);
+      const supabase = getSupabaseBrowserClient();
+      const { error } = await supabase.from("commands").delete().eq("id", id).eq("user_id", current.id);
+      if (error) throw new Error(describeDbError(error, "Could not delete the command."));
+      applyCommands((prev) => prev.filter((c) => c.id !== id));
+      cooldownLedger.forgetCommand(id);
+      if (existing) maybeRemoveStoredAudio(current.id, existing.audio_url);
+      notifyConfigChanged();
+    },
+    [applyCommands, cooldownLedger, maybeRemoveStoredAudio, notifyConfigChanged],
+  );
+
+  const toggleCommand = useCallback(
+    async (id: string, enabled: boolean): Promise<void> => {
+      await updateCommand(id, { enabled });
+    },
+    [updateCommand],
+  );
+
+  const signOut = useCallback(async () => {
+    try {
+      await authSignOut();
+    } catch (err) {
+      console.warn("[ApexBuddy] sign out:", err);
+    } finally {
+      window.location.assign("/");
+    }
+  }, []);
+
+  const value = useMemo<DashboardContextValue>(
+    () => ({
+      ready,
+      fatalError,
+      user,
+      profile,
+      ytSession,
+      tokenState,
+      linking,
+      linkError,
+      reconnectYouTube,
+      refreshChannel,
+      commands,
+      createCommand,
+      updateCommand,
+      deleteCommand,
+      toggleCommand,
+      muted,
+      setMuted,
+      toggleMute,
+      masterVolume,
+      setMasterVolume,
+      globalCooldownSec,
+      setGlobalCooldownSec,
+      viewerCooldownSec,
+      setViewerCooldownSec,
+      overlayKey: profile?.overlay_key ?? null,
+      regenerateOverlayKey,
+      broadcastStatus,
+      triggerManual,
+      stopAll,
+      testOverlay,
+      now,
+      cooldownUntil,
+      globalCooldownUntil,
+      listener,
+      feed,
+      clearFeed,
+      pointsVersion,
+      updatePointsSettings,
+      adjustViewerPoints,
+      logsVersion,
+      signOut,
+    }),
+    [
+      ready,
+      fatalError,
+      user,
+      profile,
+      ytSession,
+      tokenState,
+      linking,
+      linkError,
+      reconnectYouTube,
+      refreshChannel,
+      commands,
+      createCommand,
+      updateCommand,
+      deleteCommand,
+      toggleCommand,
+      muted,
+      setMuted,
+      toggleMute,
+      masterVolume,
+      setMasterVolume,
+      globalCooldownSec,
+      setGlobalCooldownSec,
+      viewerCooldownSec,
+      setViewerCooldownSec,
+      regenerateOverlayKey,
+      broadcastStatus,
+      triggerManual,
+      stopAll,
+      testOverlay,
+      now,
+      cooldownUntil,
+      globalCooldownUntil,
+      listener,
+      feed,
+      clearFeed,
+      pointsVersion,
+      updatePointsSettings,
+      adjustViewerPoints,
+      logsVersion,
+      signOut,
+    ],
+  );
+
+  return <DashboardContext.Provider value={value}>{children}</DashboardContext.Provider>;
+}
