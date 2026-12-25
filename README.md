@@ -147,7 +147,7 @@ Apex-Buddy/
    │  │  ├─ DashboardProvider.tsx  # Auth load, token status, Realtime, playback engine, CRUD, logs
    │  │  ├─ DashboardShell.tsx     # Persistent chrome + boot skeleton, fatal state, sidebar hide/show + preference
    │  │  ├─ Sidebar.tsx, TopBar.tsx, MobileNav.tsx
-   │  │  ├─ ListenerCard.tsx       # YouTube listener controls, manual override, live feed
+   │  │  ├─ AutoListenBar.tsx      # Compact auto-listen toggle + inline manual URL override
    │  │  ├─ SoundboardDeck.tsx, PadButton.tsx
    │  │  ├─ CommandModal.tsx       # Create/edit command, upload or URL, preview (lazy-loaded)
    │  │  └─ AdjustPointsModal.tsx  # Manual viewer points add/deduct modal (lazy-loaded)
@@ -281,7 +281,7 @@ Open [http://localhost:3000](http://localhost:3000) and click **Continue with Go
 3. Optionally open **Settings → Playback & chat rules** to set the **global chat cooldown** (everyone, any two sounds) and the **per-viewer board cooldown** (one viewer, any two sounds). Then open **Settings → Viewer points & loyalty** to tune how fast chat earns points (per message, earn cooldown, starting balance) and turn on the OBS overlay leaderboard. **Viewer Points** in the sidebar shows balances and lets you grant/deduct points by hand.
 4. Open **OBS Overlay Setup** and copy your private overlay URL.
 5. Add the OBS Browser Source (next section) and press **Test Sound**.
-6. Go live on YouTube, return to the Live Deck and press **Start Chat Listener** (or paste the video URL/ID under **Manual livestream override** and press **Use Video**). Keep the dashboard tab open for the whole stream.
+6. Go live on YouTube with **Auto-listen** turned on (checks every 60s while offline and attaches automatically — or click **Manual URL** for an instant override). Keep the dashboard tab open for the whole stream.
 7. When you finish, press **Stop Listener**.
 
 ---
@@ -758,7 +758,7 @@ All scripts require Node 18+; backup/restore also require `openssl` (and Docker 
 | Paid command does nothing and feed says "Needs pts" | The viewer's balance is below the pad's point cost (or their balance row doesn't exist yet). Points are earned from chat messages (rate-limited per viewer) or granted in **Viewer Points → Adjust points**; free pads cost 0. |
 | Channel badge says "YouTube channel not linked" | Make sure the Google account has a YouTube channel and YouTube Data API v3 is enabled in the Google Cloud project. Open **Settings → Refresh channel** or **Reconnect YouTube**. |
 | Channel avatar shows initials instead of your image | Neither the profile’s channel avatar nor your Google account picture could be loaded. Open **Settings → Refresh channel** (or **Reconnect YouTube**) to re-fetch the channel avatar. Both `yt3.googleusercontent.com` and legacy `yt3.ggpht.com` URLs are normalized to HTTPS and allowed by the CSP; when no image loads, the same-size initials fallback avoids an empty circle. |
-| No sounds and no feed entries from chat | Press **Start Chat Listener**; confirm the status pill is **Live · listening**; check the trigger is enabled and spelled exactly (lowercase `!trigger`); check cooldowns; remember the first chat page is skipped on start and manual pad clicks don't depend on chat. |
+| No sounds or log entries from chat | Confirm **Auto-listen** is ON on the Live Deck (or paste your URL under **Manual URL**); check the trigger is enabled and spelled exactly (lowercase `!trigger`); check cooldowns and **Activity Log**; remember the first chat page is skipped on start and manual pad clicks don't depend on chat. |
 | Listener stuck on "Hunting for your livestream…" | Go live on the linked channel (public or unlisted live broadcasts are listed with `mine=true`), or paste the livestream URL / video ID under **Manual livestream override → Use Video**. For unlisted or other channels' streams, use manual mode. |
 | Listener errors with `quotaExceeded` / 403 rate limit | Daily YouTube API quota hit. Wait until midnight Pacific or request more quota in Google Cloud. Transient errors retry automatically; auth errors need **Reconnect YouTube**. |
 | Listener says "YouTube relay is temporarily paused" (503 + Retry-After) | The relay's circuit breaker tripped after 5 consecutive YouTube 5xx/timeout failures. It re-tests with a single half-open probe after 30 s automatically; the listener backs off and retries. Usually a Google-side hiccup. |

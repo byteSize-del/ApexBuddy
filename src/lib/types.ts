@@ -212,18 +212,6 @@ export interface TriggerLog {
   created_at: string;
 }
 
-export interface FeedItem {
-  id: string;
-  trigger: string;
-  label: string;
-  viewer: string;
-  source: TriggerSource;
-  status: TriggerStatus;
-  /** Optional extra context shown in the live feed (for example "viewer cooldown 8s"). */
-  detail?: string;
-  createdAt: number;
-}
-
 export interface OverlayCommand {
   id: string;
   trigger: string;

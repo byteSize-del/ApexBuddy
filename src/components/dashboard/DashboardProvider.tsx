@@ -22,7 +22,7 @@ import {
   renderBotTemplate,
   sendBotChatMessage,
 } from "@/lib/chat-bot";
-import { MUTE_STORAGE_KEY, SOUNDS_BUCKET, YT_SESSION_TTL_MS } from "@/lib/constants";
+import { AUTO_LISTEN_STORAGE_KEY, MUTE_STORAGE_KEY, SOUNDS_BUCKET, YT_SESSION_TTL_MS } from "@/lib/constants";
 import { CooldownLedger, type CooldownReservation } from "@/lib/cooldowns";
 import { POINTS_LIMITS, viewerKeyFor } from "@/lib/points";
 import { OVERLAY_EVENTS, overlayChannelName } from "@/lib/realtime";
@@ -42,7 +42,6 @@ import type {
   ChatTimerDraft,
   Command,
   CommandDraft,
-  FeedItem,
   PlaySoundPayload,
   PointsDeniedPayload,
   PointsSettingsPatch,
@@ -57,8 +56,6 @@ import type {
 import { clamp, normalizeCategory, normalizeTrigger, parseChatTrigger, uid } from "@/lib/utils";
 import { fetchMyChannel, resetYouTubeDiscoveryCache, YouTubeAuthError } from "@/lib/youtube";
 import { fetchYouTubeSession, isYouTubeSessionFresh } from "@/lib/youtube-session";
-
-const FEED_LIMIT = 40;
 
 type TokenState = "missing" | "fresh" | "expired";
 
@@ -104,6 +101,8 @@ export interface DashboardContextValue {
 
   /* Chat listener */
   listener: YouTubeListenerApi;
+  autoListen: boolean;
+  setAutoListen: (value: boolean) => void;
 
   /* Viewer loyalty points */
   pointsVersion: number;
@@ -130,11 +129,6 @@ export interface DashboardContextValue {
   signOut: () => Promise<void>;
 }
 
-export interface DashboardFeedContextValue {
-  feed: FeedItem[];
-  clearFeed: () => void;
-}
-
 export interface DashboardActionsContextValue {
   triggerManual: (command: Command) => Promise<TriggerOutcome>;
   updateCommand: (id: string, patch: Partial<CommandDraft>) => Promise<Command>;
@@ -142,7 +136,6 @@ export interface DashboardActionsContextValue {
 }
 
 const DashboardContext = createContext<DashboardContextValue | null>(null);
-const DashboardFeedContext = createContext<DashboardFeedContextValue | null>(null);
 const DashboardActionsContext = createContext<DashboardActionsContextValue | null>(null);
 const CooldownDeadlinesContext = createContext<Record<string, number>>({});
 const CooldownClockContext = createContext<number>(0);
@@ -150,12 +143,6 @@ const CooldownClockContext = createContext<number>(0);
 export function useDashboard(): DashboardContextValue {
   const ctx = useContext(DashboardContext);
   if (!ctx) throw new Error("useDashboard must be used inside <DashboardProvider>");
-  return ctx;
-}
-
-export function useDashboardFeed(): DashboardFeedContextValue {
-  const ctx = useContext(DashboardFeedContext);
-  if (!ctx) throw new Error("useDashboardFeed must be used inside <DashboardProvider>");
   return ctx;
 }
 
@@ -316,9 +303,10 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
   const [globalCooldownSec, setGlobalCooldownSecState] = useState(2);
   const [viewerCooldownSec, setViewerCooldownSecState] = useState(0);
   const [muted, setMutedState] = useState(false);
+  const [autoListen, setAutoListenState] = useState(true);
+  const [autoListenLoaded, setAutoListenLoaded] = useState(false);
 
   const [broadcastStatus, setBroadcastStatus] = useState<BroadcastStatus>("offline");
-  const [feed, setFeed] = useState<FeedItem[]>([]);
   const [cooldownUntil, setCooldownUntil] = useState<Record<string, number>>({});
   const [globalCooldownUntil, setGlobalCooldownUntil] = useState(0);
   const [logsVersion, setLogsVersion] = useState(0);
@@ -387,8 +375,12 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
       const storedMute = window.localStorage.getItem(MUTE_STORAGE_KEY) === "1";
       mutedRef.current = storedMute;
       setMutedState(storedMute);
+      const storedAuto = window.localStorage.getItem(AUTO_LISTEN_STORAGE_KEY);
+      if (storedAuto === "0") setAutoListenState(false);
     } catch {
       /* storage blocked */
+    } finally {
+      setAutoListenLoaded(true);
     }
 
     let cancelled = false;
@@ -726,10 +718,6 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const pushFeed = useCallback((item: Omit<FeedItem, "id" | "createdAt">) => {
-    setFeed((prev) => [{ ...item, id: uid("feed"), createdAt: Date.now() }, ...prev].slice(0, FEED_LIMIT));
-  }, []);
-
   const writeLog = useCallback(
     async (trigger: string, triggeredBy: string, source: TriggerSource, status: TriggerStatus) => {
       const current = profileRef.current;
@@ -964,15 +952,6 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
           },
         });
         if (!decision.allowed) {
-          // Surface the longest active wait in the feed; logs keep the generic "cooldown" status.
-          pushFeed({
-            trigger: cmd.trigger,
-            label,
-            viewer: opts.viewer,
-            source: opts.source,
-            status: "cooldown",
-            detail: decision.block.detail,
-          });
           void writeLog(cmd.trigger, opts.viewer, opts.source, "cooldown");
           return "cooldown";
         }
@@ -1013,13 +992,6 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
           rollbackReservedCooldowns();
           if (spend?.reason === "insufficient") {
             const balance = Math.max(0, Math.round(Number(spend.points) || 0));
-            pushFeed({
-              trigger: cmd.trigger,
-              label,
-              viewer: opts.viewer,
-              source: opts.source,
-              status: "insufficient_points",
-            });
             void writeLog(cmd.trigger, opts.viewer, opts.source, "insufficient_points");
             const denied: PointsDeniedPayload = {
               eventId: uid("evt"),
@@ -1063,7 +1035,6 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
         getPlayer().play(cmd.id, cmd.audio_url, effectiveVolume(cmd.volume, effectiveGlobal));
       }
 
-      pushFeed({ trigger: cmd.trigger, label, viewer: opts.viewer, source: opts.source, status: "played" });
       void writeLog(cmd.trigger, opts.viewer, opts.source, "played");
       bumpPlayCount(cmd.id);
 
@@ -1102,7 +1073,7 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
       }
       return "played";
     },
-    [bumpPlayCount, cooldownLedger, dispatchBotMessage, getPlayer, notifyPointsChanged, pushFeed, sendBroadcast, writeLog],
+    [bumpPlayCount, cooldownLedger, dispatchBotMessage, getPlayer, notifyPointsChanged, sendBroadcast, writeLog],
   );
 
   const triggerManual = useCallback(
@@ -1249,6 +1220,32 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
     onChatMessage: handleChatMessage,
   });
 
+  const setAutoListen = useCallback(
+    (value: boolean) => {
+      setAutoListenState(value);
+      try {
+        window.localStorage.setItem(AUTO_LISTEN_STORAGE_KEY, value ? "1" : "0");
+      } catch {
+        /* storage blocked */
+      }
+      if (!value) {
+        listener.stop();
+      } else if (tokenFreshRef.current && !listener.running) {
+        listener.startAuto();
+      }
+    },
+    [listener],
+  );
+
+  // Auto-start listening for live chat when enabled and a fresh YouTube token is present.
+  useEffect(() => {
+    if (!ready || !autoListenLoaded || !autoListen) return;
+    if (tokenState !== "fresh") return;
+    if (!listener.running && listener.status === "idle") {
+      listener.startAuto();
+    }
+  }, [ready, autoListenLoaded, autoListen, tokenState, listener]);
+
   /* ── Timed & chat-count auto-messages (runs only while live with enabled timers) ── */
   const liveChatId = listener.status === "live" ? (listener.broadcast?.liveChatId ?? null) : null;
   const hasEnabledTimers = useMemo(() => chatTimers.some((timer) => timer.enabled), [chatTimers]);
@@ -1302,8 +1299,6 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
     const payload: TestSoundPayload = { ts: Date.now(), volume: level };
     await sendBroadcast(OVERLAY_EVENTS.TEST_SOUND, payload);
   }, [sendBroadcast]);
-
-  const clearFeed = useCallback(() => setFeed([]), []);
 
   /* ── Mixer handlers ────────────────────────────────────────────────────── */
   const setMuted = useCallback((value: boolean) => {
@@ -1791,6 +1786,8 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
       stopAll,
       testOverlay,
       listener,
+      autoListen,
+      setAutoListen,
       pointsVersion,
       updatePointsSettings,
       adjustViewerPoints,
@@ -1840,6 +1837,8 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
       stopAll,
       testOverlay,
       listener,
+      autoListen,
+      setAutoListen,
       pointsVersion,
       updatePointsSettings,
       adjustViewerPoints,
@@ -1860,11 +1859,6 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
     ],
   );
 
-  const feedValue = useMemo<DashboardFeedContextValue>(
-    () => ({ feed, clearFeed }),
-    [feed, clearFeed],
-  );
-
   const actionsValue = useMemo<DashboardActionsContextValue>(
     () => ({ triggerManual, updateCommand, preloadPad }),
     [triggerManual, updateCommand, preloadPad],
@@ -1873,17 +1867,15 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
   return (
     <DashboardContext.Provider value={value}>
       <DashboardActionsContext.Provider value={actionsValue}>
-        <DashboardFeedContext.Provider value={feedValue}>
-          <CooldownDeadlinesContext.Provider value={cooldownUntil}>
-            <CooldownClockProvider
-              ledger={cooldownLedger}
-              cooldownUntil={cooldownUntil}
-              globalCooldownUntil={globalCooldownUntil}
-            >
-              {children}
-            </CooldownClockProvider>
-          </CooldownDeadlinesContext.Provider>
-        </DashboardFeedContext.Provider>
+        <CooldownDeadlinesContext.Provider value={cooldownUntil}>
+          <CooldownClockProvider
+            ledger={cooldownLedger}
+            cooldownUntil={cooldownUntil}
+            globalCooldownUntil={globalCooldownUntil}
+          >
+            {children}
+          </CooldownClockProvider>
+        </CooldownDeadlinesContext.Provider>
       </DashboardActionsContext.Provider>
     </DashboardContext.Provider>
   );

@@ -169,6 +169,17 @@ export default function CookiesPage() {
                 <td>
                   <code>localStorage</code>
                   <br />
+                  <code>apexbuddy:auto-listen</code>
+                </td>
+                <td>
+                  Remembers whether the dashboard auto-starts the YouTube live chat listener (<code>1</code>) or stays paused (<code>0</code>).
+                </td>
+                <td>Until you clear site data in your browser.</td>
+              </tr>
+              <tr>
+                <td>
+                  <code>localStorage</code>
+                  <br />
                   <code>apexbuddy:storage-notice:v1</code>
                 </td>
                 <td>

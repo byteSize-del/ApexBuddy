@@ -1,9 +1,9 @@
-import { ListenerCard } from "@/components/dashboard/ListenerCard";
+import { AutoListenBar } from "@/components/dashboard/AutoListenBar";
 import { SoundboardDeck } from "@/components/dashboard/SoundboardDeck";
 
 export default function DashboardOverviewPage() {
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="min-w-0">
           <p className="label-caps text-volt">Overview</p>
@@ -14,7 +14,7 @@ export default function DashboardOverviewPage() {
         </p>
       </div>
 
-      <ListenerCard />
+      <AutoListenBar />
       <SoundboardDeck />
     </div>
   );

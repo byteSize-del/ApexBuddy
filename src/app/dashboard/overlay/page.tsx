@@ -414,8 +414,8 @@ export default function OverlaySetupPage() {
                 <span className="inline-flex items-center gap-1 font-semibold text-ink">
                   Test Sound
                 </span>{" "}
-                on the left. When you hear the chime and see the toast over your scene, go live and press{" "}
-                <span className="font-semibold text-ink">Start Chat Listener</span> on the Live Deck.
+                on the left. When you hear the chime and see the toast over your scene, go live with{" "}
+                <span className="font-semibold text-ink">Auto-listen</span> enabled on the Live Deck.
               </Step>
             </ol>
 

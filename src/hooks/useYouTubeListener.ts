@@ -38,7 +38,7 @@ export interface YouTubeListenerApi {
   stop: () => void;
 }
 
-const SEARCH_INTERVAL_MS = 15_000;
+const SEARCH_INTERVAL_MS = 60_000;
 
 type RetryWake = "online" | "elapsed" | "inactive";
 

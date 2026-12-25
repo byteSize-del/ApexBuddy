@@ -33,6 +33,19 @@ test.describe("Dashboard flows (mocked Supabase)", () => {
     // Boot only needs one profiles read and one commands read.
     expect(rest.filter((url) => url.includes("/rest/v1/profiles"))).toHaveLength(1);
     expect(rest.filter((url) => url.includes("/rest/v1/commands"))).toHaveLength(1);
+
+    // Heavy ListenerCard is replaced by the compact Auto-listen toggle persisted in localStorage.
+    await expect(page.getByRole("heading", { name: "YouTube Live Listener" })).toHaveCount(0);
+    const autoToggle = page.getByRole("switch", { name: "Auto-start YouTube live chat listener" });
+    await expect(autoToggle).toHaveAttribute("aria-checked", "true");
+    await autoToggle.click();
+    await expect(autoToggle).toHaveAttribute("aria-checked", "false");
+    await expect(page.getByText("Auto-listen paused")).toHaveCount(0); // mock has no YT token yet
+    await page.reload();
+    await expect(page.getByRole("switch", { name: "Auto-start YouTube live chat listener" })).toHaveAttribute(
+      "aria-checked",
+      "false",
+    );
   });
 
   test("activity log search is debounced, server-side, and resettable", async ({ page }) => {

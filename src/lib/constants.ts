@@ -26,6 +26,7 @@ export const YT_SESSION_TTL_MS = 55 * 60 * 1000;
 export const YT_COOKIE_MAX_AGE_SEC = YT_SESSION_TTL_MS / 1000;
 
 export const MUTE_STORAGE_KEY = "apexbuddy:muted";
+export const AUTO_LISTEN_STORAGE_KEY = "apexbuddy:auto-listen";
 
 /** Remembers whether the desktop dashboard sidebar is hidden ("1") or visible ("0"). */
 export const SIDEBAR_HIDDEN_COOKIE = "ab_sidebar_hidden";
