@@ -422,6 +422,11 @@ function handleRpc(
   state: MockState,
 ): void {
   switch (fn) {
+    case "get_public_channel_slugs": {
+      const slug = String(state.profile.public_slug ?? "").trim();
+      sendJson(res, 200, slug ? [{ slug, updated_at: "2026-12-25T12:00:00.000Z" }] : []);
+      return;
+    }
     case "get_public_commands": {
       const raw = String(body.p_channel ?? "")
         .trim()

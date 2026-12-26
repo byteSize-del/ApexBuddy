@@ -93,6 +93,30 @@ test.describe("Production endpoints and guard rails", () => {
     const missing = await request.get("/commands/does-not-exist-xyz");
     expect(missing.status()).toBe(404);
   });
+
+  test("sitemap.xml and robots.txt list public pages and streamer command libraries only", async ({ request }) => {
+    const sitemap = await request.get("/sitemap.xml");
+    expect(sitemap.status()).toBe(200);
+    expect(sitemap.headers()["content-type"]).toContain("xml");
+    const xml = await sitemap.text();
+    expect(xml).toContain("<urlset");
+    expect(xml).toContain("https://apexbuddy.vercel.app/");
+    expect(xml).toContain("https://apexbuddy.vercel.app/privacy");
+    expect(xml).toContain("https://apexbuddy.vercel.app/terms");
+    expect(xml).toContain("https://apexbuddy.vercel.app/cookies");
+    expect(xml).toContain("https://apexbuddy.vercel.app/acceptable-use");
+    expect(xml).toContain("https://apexbuddy.vercel.app/commands/apexbuddy-test-channel");
+    expect(xml).not.toContain("/dashboard");
+    expect(xml).not.toContain("/overlay");
+    expect(xml).not.toContain("streamer@example.test");
+
+    const robots = await request.get("/robots.txt");
+    expect(robots.status()).toBe(200);
+    const robotsText = await robots.text();
+    expect(robotsText).toContain("Disallow: /dashboard");
+    expect(robotsText).toContain("Disallow: /overlay");
+    expect(robotsText).toContain("Sitemap: https://apexbuddy.vercel.app/sitemap.xml");
+  });
 });
 
 test.describe("YouTube relay + token lifecycle (mocked Supabase)", () => {

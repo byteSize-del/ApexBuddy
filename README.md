@@ -107,7 +107,8 @@ Apex-Buddy/
 │     ├─ 0003_cooldowns.sql        # Per-viewer cooldowns: commands.user_cooldown_sec + profiles.viewer_cooldown_sec (idempotent)
 │     ├─ 0004_production_hardening.sql  # Relay rate limits, points stats RPC, log indexes, private Realtime policies (idempotent)
 │     ├─ 0005_chat_bot.sql         # Bot settings, reply_template, chat_commands, chat_timers, SECURITY INVOKER RPCs (idempotent)
-│     └─ 0006_public_commands.sql  # profiles.public_slug + trigger + sanitized get_public_commands() RPC (idempotent)
+│     ├─ 0006_public_commands.sql  # profiles.public_slug + trigger + sanitized get_public_commands() RPC (idempotent)
+│     └─ 0007_sitemap_slugs.sql    # Sanitized get_public_channel_slugs() RPC for /sitemap.xml (idempotent)
 └─ src/
    ├─ middleware.ts                # Refreshes session; guards /dashboard/*
    ├─ app/
@@ -120,6 +121,8 @@ Apex-Buddy/
    │  ├─ cookies/page.tsx          # Cookie Policy (exact cookies + browser-storage keys)
    │  ├─ acceptable-use/page.tsx   # Acceptable Use Policy
    │  ├─ commands/[channel]/page.tsx  # Public per-streamer command library (!commands link, ISR 30s)
+   │  ├─ robots.ts                 # /robots.txt (allows public pages/libraries, disallows dashboard/overlay/api)
+   │  ├─ sitemap.ts                # /sitemap.xml (static public pages + dynamic streamer command libraries)
    │  ├─ not-found.tsx
    │  ├─ auth/callback/route.ts    # PKCE exchange + HttpOnly YouTube token cookie
    │  ├─ auth/signout/route.ts     # POST: revokes Supabase session, clears auth + YouTube cookies
